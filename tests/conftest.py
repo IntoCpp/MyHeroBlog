@@ -29,13 +29,15 @@ from microblogger.generator.stages import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_PROJECT = REPO_ROOT / "test_data" / "the_gift_of_the_magi"
+SAMPLE_PROJECT = REPO_ROOT / "tests" / "fixtures" / "the_gift_of_the_magi"
 
 
 @pytest.fixture
 def project_dir(tmp_path: Path) -> Path:
     destination = tmp_path / "the_gift_of_the_magi"
-    shutil.copytree(SAMPLE_PROJECT, destination)
+    # The fixture is a copy kept under tests/; nothing in test_data is read. Cache files and logs are
+    # left out in case someone copies a real project in.
+    shutil.copytree(SAMPLE_PROJECT, destination, ignore=shutil.ignore_patterns("cache-*.yaml", "*.log"))
     return destination
 
 

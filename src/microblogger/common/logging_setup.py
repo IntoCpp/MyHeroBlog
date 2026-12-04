@@ -63,6 +63,10 @@ def setup_logging(
     redactor = RedactingFilter(secrets)
     formatter = logging.Formatter(_FORMAT)
 
+    # The console may use a legacy code page (Windows) that cannot show every character of a post.
+    # Such characters are replaced on screen; the log file is UTF-8 and keeps them.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     console = logging.StreamHandler(sys.stdout)
     file_handler = logging.FileHandler(Path(project_dir) / log_name, encoding="utf-8")
     for handler in (console, file_handler):
@@ -71,6 +75,17 @@ def setup_logging(
         handler.setFormatter(formatter)
         logger.addHandler(handler)
     return logger
+
+
+def log_run_start(tool: str, mode: str, project_dir: str | Path) -> None:
+    """Write a header that marks the start of one run, so runs are easy to find in the log file."""
+    logger = logging.getLogger(LOGGER_NAME)
+    rule = "=" * 72
+    logger.info("")
+    logger.info(rule)
+    logger.info("%s started: %s", tool, mode)
+    logger.info("project: %s", Path(project_dir).name)
+    logger.info(rule)
 
 
 def log_verbose(text: str) -> None:

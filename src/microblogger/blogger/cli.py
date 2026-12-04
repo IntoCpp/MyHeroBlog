@@ -21,7 +21,7 @@ from microblogger.blogger.runner import run_dry, run_publish
 from microblogger.common.env import load_dotenv_file, secret_values
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import ProjectPaths, load_yaml, resolve_project_paths
-from microblogger.common.logging_setup import LOGGER_NAME, setup_logging
+from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
 from microblogger.common.models import Chronicle
 from microblogger.publishing.base import Publisher
 from microblogger.publishing.dry_run import DryRunPublisher
@@ -84,6 +84,15 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
         return exc.exit_code
 
     setup_logging(paths.root, "blogger.log", verbose=args.verbose, secrets=secret_values())
+    if args.reset_ledger:
+        mode = "reset ledger"
+    elif args.testconn:
+        mode = "connection test"
+    elif args.dry_run:
+        mode = "dry run"
+    else:
+        mode = "publish"
+    log_run_start("mb-blog", mode, paths.root)
     logger = logging.getLogger(LOGGER_NAME)
     try:
         if args.reset_ledger:

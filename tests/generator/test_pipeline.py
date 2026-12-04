@@ -143,6 +143,18 @@ def test_empty_generation_is_refused_and_keeps_the_old_chronicle(project_dir, ma
     assert chronicle_path.read_text(encoding="utf-8") == before
 
 
+def test_research_flag_is_refused_until_it_exists(project_dir, fake_runner):
+    request_path = project_dir / "generation-request.yaml"
+    request_path.write_text(
+        request_path.read_text(encoding="utf-8").replace("allow_research: false", "allow_research: true"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(GenerationError, match="web research is not available yet"):
+        _run(project_dir, fake_runner)
+    assert fake_runner.calls == []
+
+
 def test_missing_source_document_is_reported(project_dir, fake_runner):
     (project_dir / "TheGiftOfTheMagi.txt").unlink()
 

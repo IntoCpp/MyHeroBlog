@@ -8,8 +8,9 @@ SECRET = "s3cr3t-value-123"
 
 @pytest.fixture(autouse=True)
 def no_real_dotenv(monkeypatch):
-    """Keep the operator's real .env out of the tests."""
+    """Keep the operator's real .env out of the tests, and make sure no test can reach OpenAI."""
     monkeypatch.setattr("microblogger.generator.cli.load_dotenv_file", lambda *a, **k: False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 def _log(project_dir) -> str:
@@ -51,13 +52,13 @@ def test_no_arguments_is_a_usage_error(capsys):
     assert excinfo.value.code == 2
 
 
-def test_without_cache_and_without_ai_the_run_stops_with_a_clear_message(project_dir):
+def test_without_cache_and_without_api_key_the_run_stops_with_a_clear_message(project_dir):
     code = main([str(project_dir)])
 
     assert code == 1
     log = _log(project_dir)
     assert "needs an AI call" in log
-    assert "Phase 5" in log
+    assert "OPENAI_API_KEY is not set" in log
 
 
 def test_cached_stages_run_without_ai(project_dir, make_runner):
@@ -67,6 +68,15 @@ def test_cached_stages_run_without_ai(project_dir, make_runner):
 
     assert code == 0
     assert "cache hit" in _log(project_dir)
+
+
+def test_log_has_a_run_header_and_a_start_line_for_each_stage(project_dir, make_runner):
+    main([str(project_dir)], runner=make_runner())
+
+    log = _log(project_dir)
+    assert "mb-generate started: generate chronicle" in log
+    for number, name in enumerate(["chapter_analysis", "story_planning", "blog_generation"], start=1):
+        assert f"--- stage {number} of 3: {name} started ---" in log
 
 
 def test_verbose_flag_adds_debug_details(project_dir, make_runner):

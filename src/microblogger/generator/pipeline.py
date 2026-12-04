@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from microblogger.common.clock import utc_now
+from microblogger.common.errors import GenerationError
 from microblogger.common.files import load_yaml, resolve_project_paths, save_yaml_atomic
 from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
 from microblogger.common.models import Chronicle, GenerationRequest
@@ -65,6 +66,12 @@ def run_generator(
     paths = resolve_project_paths(project_dir)
 
     request = load_yaml(paths.generation_request, GenerationRequest)
+    if request.generation.allow_research:
+        # Refused rather than ignored: the operator asked for research the generator cannot do yet.
+        raise GenerationError(
+            "generation.allow_research is true, but web research is not available yet "
+            "(deferred after Phase 5). Set it to false in generation-request.yaml."
+        )
     log.info("request validated: story '%s'", request.story.id)
 
     source_path = paths.root / request.source.document_path
@@ -78,7 +85,9 @@ def run_generator(
     }
 
     payloads: dict[str, BaseModel] = {}
-    for spec in STAGES:
+    for number, spec in enumerate(STAGES, start=1):
+        log.info("")
+        log.info("--- stage %d of %d: %s started ---", number, len(STAGES), spec.name)
         cache_path = cache_paths[spec.name]
         cached = load_cache(cache_path, spec)
         if cached is not None:

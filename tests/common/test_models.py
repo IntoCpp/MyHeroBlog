@@ -12,7 +12,7 @@ from microblogger.common.models import (
     ProjectConfig,
 )
 
-SAMPLE_FILES = Path(__file__).resolve().parents[2] / "test_data" / "the_gift_of_the_magi"
+SAMPLE_FILES = Path(__file__).resolve().parents[1] / "fixtures" / "the_gift_of_the_magi"
 
 
 def valid_request() -> dict:

@@ -15,6 +15,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -30,10 +31,19 @@ def _coerce_duration(value: Any) -> timedelta:
     raise ValueError("duration must be a string such as 0s, 12h or 1d")
 
 
+# The JSON schema says "0s", "12h" etc. The default timedelta schema is ISO 8601 ("PT12H"), which the
+# AI model was seen to return, so the schema is overridden. The parser accepts only the project form.
 Duration = Annotated[
     timedelta,
     BeforeValidator(_coerce_duration),
     PlainSerializer(format_duration, return_type=str, when_used="json"),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "pattern": r"^\d+[smhd]$",
+            "description": "Whole number with unit s, m, h or d, for example 0s, 30m, 12h, 1d. Not ISO 8601.",
+        }
+    ),
 ]
 
 URL_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")

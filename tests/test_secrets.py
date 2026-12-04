@@ -23,7 +23,7 @@ SCANNED_FILES = [
     "design.md",
     "work-plan.md",
 ]
-SCANNED_GLOBS = ["test_data/**/*"]
+SCANNED_GLOBS = ["tests/fixtures/**/*"]  # test_data is not read by the tests (see tests/readme.md)
 
 APP_PASSWORD_SHAPE = re.compile(r"\b[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b")
 API_KEY_SHAPE = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}")
@@ -55,8 +55,8 @@ def test_committed_files_hold_no_credential_values():
 
 
 def test_project_files_hold_variable_names_not_values():
-    project_files = list(REPO_ROOT.glob("test_data/**/project.yaml"))
-    assert project_files, "expected at least one sample project.yaml"
+    project_files = list(REPO_ROOT.glob("tests/fixtures/**/project.yaml"))
+    assert project_files, "expected at least one fixture project.yaml"
 
     for path in project_files:
         account = yaml.safe_load(path.read_text(encoding="utf-8"))["account"]

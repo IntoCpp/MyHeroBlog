@@ -2,7 +2,7 @@
 
 The Blogger, the `mb-blog` command. It reads the Story Chronicle and publishes the entries that are due, through the publisher interface. It records each outcome in the publication ledger, so that no entry is posted twice.
 
-Full design: [design.md](../../../design.md) §6. This readme is the summary for the folder.
+This readme is the summary for the folder. The design details are in the section at the end of this file, and the root README's Design section links here.
 
 ## Modules
 
@@ -51,3 +51,151 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 ## Status
 
 Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `bluesky_how.md` section 6).
+
+---
+
+## Design details (moved from design.md in Phase 5)
+
+### 6. Blogger
+
+### 6.1 CLI
+
+```text
+mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --reset-ledger --yes]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `PROJECT_DIR` | project folder (CLI-2) |
+| `-v`, `--verbose` | verbose output (CLI-3) |
+| `--dry-run` | accelerated dry run: no timeline, no waiting, nothing published or written; the would-be posts are shown (BL-31, CLI-8) |
+| `--testconn` | check credentials and connectivity; no chronicle needed; no ledger change (CLI-4) |
+| `--reset-ledger` | restore every ledger entry to `unpublished` and `time_adjustment` to `0s` (BL-27) |
+| `--yes` | required with `--reset-ledger` (BL-29, CLI-5) |
+
+Modes:
+
+- Default (no flag): publish run.
+- `--dry-run`, `--testconn`, and `--reset-ledger` are mutually exclusive. Implemented with an argparse mutually exclusive group over those three options.
+- `--reset-ledger` without `--yes`: parser error, exit 2, message: "--reset-ledger requires --yes".
+- `--yes` alone: parser error ("--yes is only valid with --reset-ledger").
+- `dry_run: true` in `project.yaml` selects the same mode as `--dry-run`.
+
+### 6.2 Publish run (`blogger/runner.py`)
+
+```text
+config    = load ProjectConfig                  (BL-1; fail fast)
+chronicle = load Chronicle                      (BL-2; fail fast; file must exist)
+ledger    = load Ledger; create if missing      (BL-3)
+check ledger.story_id == chronicle.story.id     (§7.4; LedgerMismatchError)
+require config.publishing.origin                (normal run only; §7.3; ConfigError)
+require credentials present                     (normal run only; BL-25; names the env var)
+publisher = factory.make_publisher(config)      (BL-10)
+loop:
+    entry = first entry in chronicle order whose status is not published   (BL-6, BL-13)
+    if no entry: log "all entries published" -> done
+    now = utc_now()                             (injected)
+    effective_origin = publishing.origin + ledger.time_adjustment          (BL-30)
+    entry_due = due_time(effective_origin, entry)
+    if entry_due > now:
+        if nothing published yet in this run: log "too early; nothing due" -> return 0   (CLI-7)
+        else: done (remaining entries are not due; next run continues)
+    result = publish_with_retry(publisher, entry.text)                     (§6.4)
+    if result.ok:
+        published_at = utc_now()
+        ledger.mark_published(entry.id, post_id, published_at)
+        ledger.add_time_adjustment(published_at - entry_due)               (BL-30)
+        ledger.save()                                                      (BL-7)
+    else:
+        ledger.mark_failed(entry.id, error)
+        ledger.save()
+        break                                                              (BL-17)
+report summary; exit 1 if any entry is failed                              (ERR-4)
+```
+
+The loop re-checks due time before each publish, using the time adjustment written by the previous publish in the same run. One run therefore never publishes a burst of entries the schedule has not yet reached (BL-30). Entries are never skipped (BL-12).
+
+The ledger is saved after each entry, so a crash loses at most the in-flight post. The "duplicate after crash" case is accepted (BL-16, decision 15).
+
+### 6.3 Scheduler (`blogger/scheduler.py`)
+
+Pure functions, no I/O:
+
+```python
+def due_time(effective_origin: datetime, entry: ChronicleEntry) -> datetime: ...
+def next_entry(chronicle: Chronicle, ledger: LedgerFile) -> ChronicleEntry | None: ...
+    # first entry in chronicle order whose status is not "published"; absent in ledger = unpublished
+```
+
+Rules:
+
+1. Entries are published in chronicle order only (BL-6, BL-13). `next_entry` never looks past an unpublished entry.
+2. The next entry is due when `effective_origin + publish_after <= now`. Otherwise the run waits for the next OS-scheduled invocation (CLI-7).
+3. There is no skip state. A late entry is published as soon as the run finds it due, and its lateness is added to `time_adjustment` (BL-12, BL-30).
+
+Time adjustment worked example: origin 08:00, entries at `0s` and `12h`. Run at 08:00:12 publishes entry 1. Lateness is 12 s, so `time_adjustment` becomes `12s`. Entry 2 is due at 20:00:12, which keeps the 12-hour spacing from the actual post. If the Blogger was off for three days, entry 1 is published at the first run, and entry 2 is due 12 hours after that post, not immediately.
+
+### 6.4 Retry and failure handling (`blogger/runner.py`)
+
+`publish_with_retry(publisher, text)`:
+
+- Calls `publisher.publish(text)`.
+- If the result is `ok`, returns it.
+- If `result.permanent`, returns it immediately. No retry in the same run (BL-15). The entry is `failed`.
+- Otherwise (transient: network, rate limit, 5xx), retries up to 3 attempts in total, waiting 5 s before the second attempt and 15 s before the third. The sleep function is injected, so tests pass a no-op (T-5).
+- Each error is logged at ERROR level with its code and a redacted message (BL-14, ERR-6).
+
+After a failed entry, the run stops (BL-17). The ledger records the failure with `status: failed`, `last_error`, and `error_permanent` set from `PublishResult.permanent`.
+
+Retry rule for a later run, checked before anything is posted:
+
+- `failed` with `error_permanent: false` (transient): the entry is retried first, as an ordinary entry.
+- `failed` with `error_permanent: true`: the run posts nothing, logs the entry and the stored error, and exits 1. Nothing else is published, so the order is kept (BL-15, §7.4).
+- To retry a permanent failure, the operator fixes the cause (content or configuration), then sets that entry's `status` back to `unpublished` in `publication-ledger.yaml`. The next run clears `error_permanent` when the entry is published.
+
+Exit code 1 is returned when the run ends with any `failed` entry (ERR-4).
+
+### 6.5 Dry run (`--dry-run`, `publishing/dry_run.py`)
+
+The dry run is accelerated (BL-31). It ignores the timeline.
+
+Flow:
+
+```text
+config    = load ProjectConfig                  (BL-1; no origin or credentials required)
+chronicle = load Chronicle                      (BL-2; full validation, as in a normal run)
+ledger    = load if present; never created      (story_id check applies if present)
+for entry in chronicle order (all entries, regardless of ledger status):
+    DryRunPublisher.preview(entry.id, entry.text)  (logs the would-be post; no waiting, no backoff)
+report summary; exit 0 (exit 1 on any validation error)
+```
+
+- `DryRunPublisher.preview(entry_id, text)` logs `DRY RUN would publish <entry_id>: <text>` to the console and to `blogger.log`, and returns a successful `PublishResult` with `post_id=None`. The dry-run loop calls `preview`, which has the entry id. `publish(text)` exists only to satisfy the Publisher protocol.
+- The purpose is validation: the operator sees every post, in order, and confirms the files are valid, without waiting for the schedule.
+- The dry run writes nothing: no ledger changes (including `time_adjustment`), no platform calls, and no ledger file created.
+- `dry_run: true` in `project.yaml` runs this same mode (§14).
+
+Tests use `FakePublisher` or `DryRunPublisher`. They never construct `BlueskyPublisher` with real credentials (T-4, T-7).
+
+### 6.6 Ledger (`blogger/ledger.py`)
+
+Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `add_time_adjustment(delta)` (negative lateness is refused), `save()`, and `reset()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
+
+```python
+def reset(ledger: Ledger) -> Ledger:
+    # every entry -> status unpublished, published_at None, platform_post_id None,
+    # attempts 0, last_error None; time_adjustment 0s; entries are kept, not deleted
+```
+
+`--reset-ledger --yes` loads the ledger (with the story-id check), resets it, saves it, and exits 0. The chronicle and source document are not read or modified (BL-28). Without `--yes`, the command exits 2 before touching any file (acceptance criterion 6).
+
+### 6.7 Connectivity test (`--testconn`)
+
+- Loads only `project.yaml`. Does not require `chronicle.yaml` (CLI-4).
+- Checks that the credential env vars are set. Missing ones are reported by name, and the command exits 1 (BL-25 allows this mode to run without credentials, but it must report them).
+- Calls `publisher.healthcheck()`. The Bluesky adapter logs in and fetches the account profile. It does not post.
+- Prints diagnostic lines with timestamps: service URL, handle (not the password), request type, status, and redacted response summary. Passwords, tokens, and app passwords are never printed (BL-26).
+- Does not write the ledger and does not change any file (CLI-4).
+
+---
+

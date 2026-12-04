@@ -12,8 +12,8 @@ from collections.abc import Sequence
 from microblogger.common.env import load_dotenv_file, secret_values
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import resolve_project_paths
-from microblogger.common.logging_setup import LOGGER_NAME, setup_logging
-from microblogger.generator.agent_runner import StageRunner, UnavailableRunner
+from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
+from microblogger.generator.agent_runner import OpenAIStageRunner, StageRunner
 from microblogger.generator.pipeline import run_generator
 
 
@@ -47,9 +47,10 @@ def main(argv: Sequence[str] | None = None, runner: StageRunner | None = None) -
         return exc.exit_code
 
     setup_logging(paths.root, "generator.log", verbose=args.verbose, secrets=secret_values())
+    log_run_start("mb-generate", "generate chronicle", paths.root)
     logger = logging.getLogger(LOGGER_NAME)
     try:
-        run_generator(paths.root, runner or UnavailableRunner())
+        run_generator(paths.root, runner or OpenAIStageRunner())
     except MicroBloggerError as exc:
         logger.error("%s", exc)
         return exc.exit_code
