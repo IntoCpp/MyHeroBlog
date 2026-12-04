@@ -85,10 +85,10 @@ Each blog project lives in its own directory. That directory contains all projec
 | Artifact | Official name | File name | Role |
 | --- | --- | --- | --- |
 | Story Generator input | Generation Request | `generation-request.yaml` | Describes what to generate. |
-| Source text | Source Document | path given in the Generation Request (file in the project folder) | Dedicated text file the generator reads. Always required. |
+| Source text | Source Document | path given in the Generation Request (file in the project folder) | Dedicated source file the generator reads: plain text (`.txt`) or EPUB (`.epub`), detected by file extension. Always required. |
 | Story Generator output / Blogger story input | **Story Chronicle** | `chronicle.yaml` | Generated posts and relative publication offsets. Data contract between the two utilities. |
 | Blogger input | Project Configuration | `project.yaml` | Platform, account, publication origin, operational settings. |
-| Blogger runtime state | Publication Ledger | `publication-ledger.yaml` | Which chronicle entries have been published, failed, skipped, or reset to unpublished. |
+| Blogger runtime state | Publication Ledger | `publication-ledger.yaml` | Which chronicle entries have been published or failed, or were reset to unpublished. |
 | Generator log | Generator log | `generator.log` | File log for Story Generator runs on this project. |
 | Blogger log | Blogger log | `blogger.log` | File log for Blogger runs on this project. |
 | Generation prompts | Prompt files | `prompts/` in the application repository (not the blog project folder) | One editable file per generator stage (see section 5.1). |
@@ -155,7 +155,7 @@ It shall not require network access to a publishing platform. It may use the net
 
 Phase 1 always uses a **dedicated source file**. There is no brief-only mode and no embedded full story in the Generation Request.
 
-The Generation Request points at that file (`source.document_path`, relative to the project folder). The agent analyzes that text plus the request metadata.
+The Generation Request points at that file (`source.document_path`, relative to the project folder). The agent analyzes that text plus the request metadata. Supported formats: plain text (`.txt`) and EPUB (`.epub`). For EPUB, the generator extracts the text of the book's content documents in reading order before stage 1. The EPUB file is the source; no extracted copy is stored in the project folder.
 
 If `generation.allow_research` is true, the agent may also use web research. That can introduce facts that are not in the source file; the request file must warn the operator (see section 7.1).
 
@@ -164,7 +164,7 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 | ID | Requirement |
 | --- | --- |
 | SG-1 | Read a Generation Request file and validate it against the schema in section 7.1. Reject invalid requests with a clear error; do not generate a partial chronicle. |
-| SG-2 | Read the referenced source document and ground posts in that material. |
+| SG-2 | Read the referenced source document (plain text or EPUB, §5.3) and ground posts in that material. |
 | SG-3 | Use the source document (and research only if `allow_research` is true) to establish a coherent event sequence. |
 | SG-4 | Produce **original** posts. Posts are written from the character’s first-person (or otherwise specified) perspective. They must not be long verbatim excerpts of copyrighted or source text. Short attributed quotes are allowed only if the request’s content guidelines permit them. |
 | SG-5 | Limit each post to a maximum of 300 characters unless the request specifies a different `max_post_length`. This keeps posts suitable for microblogging; Bluesky’s limit is higher, but Phase 1 should stay concise. |
@@ -222,7 +222,7 @@ The Blogger shall accept the path to the **project folder**. It reads Project Co
 | BL-2 | Read and validate the Story Chronicle (section 7.2). Fail fast if the chronicle is missing or invalid. |
 | BL-3 | Load the Publication Ledger if it exists; create it if it does not. |
 | BL-4 | Never publish credentials, the Generation Request, or internal notes as posts. |
-| BL-5 | Compute each entry’s due time as `publishing.origin + publish_after`. `origin` is exact time zero; do not shift to `allowed_hours`. Select entries whose due time is less than or equal to the current UTC time, that are not `published` or `skipped`, and that are eligible per miss/skip rules (BL-11–BL-13). If none are due, log that it is too early and exit successfully without publishing. |
+| BL-5 | Compute each entry’s due time as `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment` (BL-30). `origin` is exact time zero; do not shift to `allowed_hours`. Select entries whose due time is less than or equal to the current UTC time and that are not `published`, in order (BL-6, BL-11–BL-13). If none are due, log that it is too early and exit successfully without publishing. |
 | BL-6 | Publish eligible entries in chronicle order (`publish_after`, then `entry_id`). |
 | BL-7 | After a confirmed successful publish, record the entry in the Publication Ledger with platform post identifier, UTC timestamp, and status `published`. |
 | BL-8 | Do not publish an entry that the ledger already marks `published` for the same chronicle identity and `entry_id`. |
@@ -233,10 +233,10 @@ The Blogger shall accept the path to the **project folder**. It reads Project Co
 
 | ID | Requirement |
 | --- | --- |
-| BL-11 | If the Blogger is not running at a scheduled time, the entry remains eligible and is published on the next run, in order, unless it exceeds `max_lateness`. |
-| BL-12 | Project Configuration may set `max_lateness` (duration). If an unpublished entry is older than this relative to its due time (`origin + publish_after`), mark it `skipped` with reason `too_late` and do not publish it. If `max_lateness` is omitted or null, catch up all overdue entries. |
+| BL-11 | If the Blogger is not running at a scheduled time, the entry remains eligible and is published on the next run, in order. Its lateness is handled by BL-30. |
+| BL-12 | Entries are never skipped. Overdue entries are published in order, and their lateness is applied as a time adjustment (BL-30). There is no `max_lateness` setting. |
 | BL-13 | Do not reorder posts to “skip ahead” in the story. Catch-up still publishes in schedule order. |
-| BL-14 | Transient publish failures (network, rate limit, 5xx) shall be retried: up to 3 attempts per run with short backoff; if still failing, record `failed` with the error summary and retry on a later run until success, skip rule, or operator intervention. Every error must be shown on the console and written to the project log file. |
+| BL-14 | Transient publish failures (network, rate limit, 5xx) shall be retried: up to 3 attempts per run, waiting 5 s before the second attempt and 15 s before the third; if still failing, record `failed` with the error summary and retry on a later run until success or operator intervention. Every error must be shown on the console and written to the project log file. |
 | BL-15 | Permanent failures (authentication rejected, post too long, invalid content) shall be recorded as `failed` with a reason and **not** retried indefinitely without a change. Do not retry the same payload more than once per run after a permanent error; operator must fix content or config. Show and log the error as in BL-14. |
 | BL-16 | Duplicate prevention is the Publication Ledger only. A crash after a successful post but before the ledger write may cause a duplicate. That is acceptable for Phase 1 (it can happen in ordinary social posting). Do not implement API idempotency keys or timeline scraping. |
 | BL-17 | Stop the run after a publish failure so story order is preserved; retry from the failed entry next time. |
@@ -266,9 +266,11 @@ The core Blogger must depend on this behavior, not on Bluesky APIs:
 
 | ID | Requirement |
 | --- | --- |
-| BL-27 | A command-line **reset** restores the ledger to a first-run state: every entry becomes `unpublished`, including those that were `published`, `failed`, or `skipped`. Clears `published_at`, `platform_post_id`, `attempts`, and `last_error` as appropriate. Used for tests and for restarting a blog after completion. |
+| BL-27 | A command-line **reset** restores the ledger to a first-run state: every entry becomes `unpublished`, including those that were `published` or `failed`. Clears `published_at`, `platform_post_id`, `attempts`, and `last_error` as appropriate, and sets `time_adjustment` to `0s`. Used for tests and for restarting a blog after completion. |
 | BL-28 | Reset does not modify the Story Chronicle or the source document. |
 | BL-29 | Reset is a Blogger option `--reset-ledger`. It is not the default publish run. It **must** also be given `--yes`; without `--yes` the Blogger must refuse to reset and exit with an error. |
+| BL-30 | **Time adjustment (no skipping).** Entries are never skipped. Each entry is due at `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment`. When an entry is published late, `time_adjustment` increases by its lateness (actual publish time minus its due time). The spacing between consecutive entries is therefore kept, measured from the actual publish time of the previous entry. Before each publish, the entry is re-checked against the current effective origin, so one run never publishes entries the schedule has not yet reached. `publishing.origin` in `project.yaml` is never changed. `time_adjustment` starts at `0s` and is reset by BL-27. |
+| BL-31 | **Accelerated dry run.** `--dry-run` (or `dry_run: true`) processes the chronicle without the timeline: every entry is listed in chronicle order, regardless of ledger status, and processed one after another with no waiting and no backoff. It validates the chronicle, config, and ledger as a normal run does. It calls no platform API and writes nothing (no ledger changes, no `time_adjustment`; the ledger is not created if missing). It writes each entry's would-be text to the console and `blogger.log`. It does not require `publishing.origin` or credentials. |
 
 ---
 
@@ -291,7 +293,7 @@ story:
   title: "The Gift of the Magi"
   description: "Della's Christmas Eve in the $8 flat."
 source:
-  document_path: "./TheGiftOfTheMagi.txt"  # required; dedicated file in the project folder
+  document_path: "./TheGiftOfTheMagi.txt"  # required; dedicated file in the project folder; .txt or .epub
 character:
   name: "Della"
   identity: "Della Dillingham Young; young wife in a poor New York flat, Christmas Eve."
@@ -324,7 +326,7 @@ generation:
 Validation rules:
 
 - `story.id` is required, URL-safe, unique for the operator’s project.
-- `source.document_path` is required and must be a readable file (typically inside the project folder).
+- `source.document_path` is required and must be a readable file (typically inside the project folder). Its extension must be `.txt` or `.epub`; other extensions are rejected (ERR-1).
 - `generation.models` may omit keys; each missing stage defaults to `gpt-4o`. If the `models` map is present, every specified value must be non-empty.
 - At least one of `frequency` or `max_posts_per_calendar_day` is required.
 - `allow_research` defaults to false. It may be true while still using a source document.
@@ -381,8 +383,7 @@ publishing:
   # Wall-clock time zero (exact). Entry due time = origin + publish_after.
   # Required for a publish run; the Blogger must not invent or write back an origin.
   origin: "2026-12-10T08:00:00Z"
-  max_lateness: "48h"                   # optional; null = publish all overdue
-  dry_run: false                        # if true, do not call the platform
+  dry_run: false                        # if true, same as --dry-run (BL-31)
 ```
 
 Validation rules:
@@ -390,16 +391,17 @@ Validation rules:
 - `platform` must be `bluesky` in Phase 1.
 - `chronicle.yaml` must exist in the project folder at runtime except for `--testconn`, which may run without a chronicle.
 - `publishing.origin` is required for a publish run. If it is missing or empty, the Blogger fails the run with a clear error. It does not default to “now” and does not write origin back into `project.yaml`.
-- `dry_run: true` updates nothing on the platform. The Blogger still computes which entries would be published and writes that plan to the console and `blogger.log`. Dry-run does not write `published` to the ledger.
+- `dry_run: true` (or `--dry-run`) runs the accelerated dry run (BL-31): nothing is published and nothing is written to the ledger. The would-be posts are written to the console and `blogger.log`. A dry run does not require `publishing.origin`.
 
 ### 7.4 Publication Ledger (`publication-ledger.yaml`)
 
 ```yaml
 schema_version: 1
 story_id: "gift-of-the-magi-della"
+time_adjustment: "0s"          # cumulative; written only by the Blogger (BL-30)
 entries:
   e-0001:
-    status: published          # unpublished | skipped | failed | published
+    status: published          # unpublished | failed | published
     published_at: "2026-12-10T08:00:12Z"
     platform: bluesky
     platform_post_id: "at://did:plc:.../app.bsky.feed.post/..."
@@ -418,11 +420,11 @@ Rules:
 
 - Keyed by `entry_id`.
 - If `story_id` does not match the chronicle’s `story.id`, the Blogger must stop and report a mismatch (prevents applying the wrong ledger to a new story).
-- Status values: `unpublished`, `published`, `failed`, `skipped`. Absence of an `entry_id` is treated as `unpublished`.
+- Status values: `unpublished`, `published`, `failed`. Absence of an `entry_id` is treated as `unpublished`.
 - `published` is terminal for duplicate prevention until reset.
-- `skipped` is terminal unless the operator resets the ledger.
 - `failed` is retryable unless the error is classified permanent (see BL-15).
-- `--reset-ledger --yes` sets all entries to `unpublished` (including former `failed` and `skipped`) without deleting the file.
+- `--reset-ledger --yes` sets all entries to `unpublished` (including former `failed`) without deleting the file, and sets `time_adjustment` to `0s`.
+- `time_adjustment` is cumulative (default `0s`) and is written only by the Blogger under BL-30.
 
 ### 7.5 Generator cache files
 
@@ -450,7 +452,7 @@ Rules:
 | ID | Requirement |
 | --- | --- |
 | NFR-1 | Language: Python. Version to be chosen in design; prefer a currently maintained 3.x release. |
-| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser, pytest, and the Python standard library. Do not add a web framework, database, or message queue in Phase 1. |
+| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser, a schema validation library (pydantic), an EPUB reader (`ebooklib`), pytest, and the Python standard library. Do not add a web framework, database, or message queue in Phase 1. |
 | NFR-3 | Both utilities must run locally on the operator’s machine (Windows is a supported environment). |
 | NFR-4 | A single Blogger run should finish in seconds to a few minutes for a typical day’s posts, excluding network retries. |
 | NFR-5 | Story Generator runtime may be long (minutes) because it uses an AI agent; it must still fail with a readable error rather than hang without output. |
@@ -467,11 +469,12 @@ Rules:
 | --- | --- |
 | CLI-1 | Scripts that take command-line parameters must use **argparse** to declare, document, and parse them (`--help` must describe every option). |
 | CLI-2 | Both utilities accept the project folder path as a primary argument. |
-| CLI-3 | Both utilities support `-v` / `--verbose`. Verbose lines are debug information for the operator. They must be emitted through a dedicated function (for example `verbose_print(text)` / `log_verbose(text)`) that writes only when verbose is enabled. Do not scatter raw `print` debug calls. |
+| CLI-3 | Both utilities support `-v` / `--verbose`. Verbose lines are debug information for the operator. They must be emitted through a dedicated function (`log_verbose(text)`) that writes only when verbose is enabled. Do not scatter raw `print` debug calls. |
 | CLI-4 | The Blogger supports `--testconn`: test connectivity and credentials with the configured service, print diagnostic information (timestamps, redacted request/response summaries, errors), then exit without publishing and without changing the ledger. Output must be detailed enough to diagnose problems. A chronicle file is **not** required. |
 | CLI-5 | The Blogger supports `--reset-ledger` together with `--yes` (section 6.7). `--reset-ledger` without `--yes` is an error. |
 | CLI-6 | `--testconn` and `--reset-ledger` are exclusive of a normal publish run (or argparse must define a clear precedence). |
 | CLI-7 | On a normal publish run, if no entry is due yet, the Blogger logs that it is too early and exits with status 0. It must not wait. |
+| CLI-8 | The Blogger supports `--dry-run`: an accelerated dry run (BL-31). It publishes nothing and writes nothing. It is exclusive of `--testconn` and `--reset-ledger`. `dry_run: true` in `project.yaml` has the same effect. |
 
 ---
 
@@ -493,11 +496,11 @@ Rules:
 | ID | Requirement |
 | --- | --- |
 | T-1 | **pytest** is the test runner for this project. |
-| T-2 | Use the folder `test_data` for test source material. The sample project `test_data/the_gift_of_the_magi` (source file `TheGiftOfTheMagi.txt` plus the standard YAML artifacts) is the default fixture. |
+| T-2 | Use the folder `test_data` for test source material. The sample project `test_data/the_gift_of_the_magi` (source file `TheGiftOfTheMagi.txt` plus the standard YAML artifacts) is the default fixture. The EPUB source `test_data/the three musketeers/` is for manual runs; automated EPUB tests use a small EPUB generated in the test. |
 | T-3 | Each development phase must finish with a successful pytest run. The next phase must not start while tests fail. |
 | T-4 | Tests of blog posting must **not** post to real services. They display (or capture) entries on the console and in the log file, as in dry-run. |
 | T-5 | Tests of blog posting are **not** real-time. They must not wait on Story Chronicle offsets. Eligible test publishes run immediately so the suite stays fast. |
-| T-6 | Test thoroughly but not trivially. Required coverage includes: substantial classes and functions; each user-facing feature (generate, validate files, schedule/offset computation, dry-run, `--testconn` without a chronicle, `--reset-ledger --yes`, refuse reset without `--yes`, ledger duplicate skip, catch-up/`max_lateness`, early exit when nothing is due, cache hit skips the AI call, invalid cache fails clearly, argparse options including `--verbose`). Do not add tests whose only purpose is getters, setters, or other trivial wrappers. |
+| T-6 | Test thoroughly but not trivially. Required coverage includes: substantial classes and functions; each user-facing feature (generate, validate files, schedule/offset computation, dry-run (`--dry-run`, writes nothing), `--testconn` without a chronicle, `--reset-ledger --yes`, refuse reset without `--yes`, ledger duplicate skip, catch-up and time adjustment (BL-30), accelerated dry run (BL-31), EPUB source extraction, early exit when nothing is due, cache hit skips the AI call, invalid cache fails clearly, argparse options including `--verbose`). Do not add tests whose only purpose is getters, setters, or other trivial wrappers. |
 | T-7 | Tests must not require live OpenAI or Bluesky credentials. External services are faked or skipped with an explicit, documented reason. |
 
 ---
@@ -511,9 +514,9 @@ The following are accepted and are specified in the sections above. Kept here so
 3. Single Story Generator process, with three internal stages (chapter analysis, story planning, blog generation).
 4. Separate ledger file (not status inside the chronicle).
 5. Default max post length 300 characters.
-6. Catch-up of missed posts, with optional `max_lateness`.
+6. Catch-up of missed posts with time adjustment (BL-30). No entry is skipped.
 7. Stop a Blogger run after the first failed publish to preserve order.
-8. Dry-run does not write `published` to the ledger; it does write the would-publish plan to console and `blogger.log`.
+8. Dry-run writes nothing (no ledger change); it writes the would-publish plan to console and `blogger.log`.
 9. Environment variables for Bluesky handle and app password.
 10. `frequency` duration strings; `allowed_hours` is a generation-only scheduling hint.
 11. Ledger reset is Blogger `--reset-ledger --yes` (not on the Generator). `--yes` is required.
@@ -527,23 +530,28 @@ The following are accepted and are specified in the sections above. Kept here so
 19. argparse; `-v`/`--verbose` via a dedicated verbose function.
 20. pytest, `test_data`, no live posts in tests, no real-time waits in tests.
 21. Blogger is invoked periodically by the OS (for example once per minute) and exits when it is too early to publish. No built-in sleep loop.
-22. `--reset-ledger` restores a first-run ledger, including former `failed` and `skipped` entries.
+22. `--reset-ledger` restores a first-run ledger, including former `failed` entries, and resets `time_adjustment`.
 23. Agent prompts live in dedicated files, one per generator stage, easy to open and edit.
 24. Each generator stage writes its AI return to a YAML cache file in the project folder. If that file exists, the AI call for that stage is skipped. Delete the file to regenerate. Chronicle is not a cache.
+25. EPUB is accepted as a source format in addition to plain text. The format is detected by file extension.
+26. `--dry-run` on the Blogger (accelerated, writes nothing), in addition to `dry_run: true` in `project.yaml`.
+27. Late entries are never skipped. Lateness is applied as a time adjustment stored in the ledger (BL-30).
+28. Documentation: a `project-documentation` rule requires a `readme.md` hierarchy. It is applied during the coding phase.
+29. Blogger backoff for transient publish failures: 5 s, then 15 s (3 attempts per run).
 ---
 
 ## 12. Acceptance criteria (Phase 1)
 
 The proof of concept is acceptable when all of the following are true:
 
-1. An operator can put a source document and a Generation Request in a project folder and obtain a valid Story Chronicle of original character posts with relative `publish_after` offsets, first entry at time zero. A second generator run with cache files present does not call the AI for those cached stages.
+1. An operator can put a source document (`.txt` or `.epub`) and a Generation Request in a project folder and obtain a valid Story Chronicle of original character posts with relative `publish_after` offsets, first entry at time zero. A second generator run with cache files present does not call the AI for those cached stages.
 2. The operator can edit the chronicle by hand (text or offset) and the Blogger honors the edited file.
 3. With valid Bluesky credentials, config, and `publishing.origin`, the Blogger publishes due posts to the configured account.
 4. Re-running the Blogger does not duplicate already published `entry_id`s when the ledger was written successfully.
-5. Stopping the Blogger across a due time and starting it later publishes overdue posts in order, subject to `max_lateness`.
-6. `--reset-ledger --yes` returns all ledger entries to unpublished (including failed and skipped) so the same chronicle can be published again from a new (or same) origin. Reset without `--yes` does not change the ledger.
+5. Stopping the Blogger across a due time and starting it later publishes overdue posts in order, with the time adjustment applied (BL-30). No entry is skipped.
+6. `--reset-ledger --yes` returns all ledger entries to unpublished (including failed entries) so the same chronicle can be published again from a new (or same) origin. Reset without `--yes` does not change the ledger.
 7. `--testconn` reports connectivity without posting and without requiring a chronicle.
-8. `dry_run: true` and automated tests never post to the live service; they write the would-be posts to console and log.
+8. `dry_run: true` and automated tests never post to the live service; they write the would-be posts to console and log. `--dry-run` runs accelerated and writes nothing.
 9. Credentials are not stored in the chronicle or in git-tracked example files that contain real secrets.
 10. Swapping in a second publishing adapter later would not require changing the Story Chronicle schema—only configuration and a new adapter behind the same publish interface.
 11. pytest for the phase passes before the next phase starts.
@@ -572,6 +580,17 @@ The proof of concept is acceptable when all of the following are true:
 ---
 
 ## 14. Changes in this revision (delete after review)
+
+Revision 3:
+
+1. EPUB source format added (§4, §5.3, SG-2, §7.1, §10, acceptance 1).
+2. `--dry-run` added to the Blogger (CLI-8, BL-31, §7.3). `dry_run: true` kept.
+3. Late entries are never skipped. `max_lateness`, the `too_late` skip, and the `skipped` status are removed (BL-5, BL-11, BL-12, BL-27, §7.4, §11, §12). Lateness is applied as a time adjustment stored in the ledger (BL-30).
+4. Blogger backoff set to 5 s, then 15 s (BL-14).
+5. §11 decisions 25–29 added; decisions 6, 8, and 22 updated. §12 acceptance updated.
+6. NFR-2 lists the EPUB reader and pydantic.
+
+Revision 2 (previous):
 
 1. File renamed from `requirement.md` to `requirements.md` (this document). `README.md` cleaned up: details now specified here were removed from it, and it points to this file.
 2. **Cache** — each of the three generator stages saves its AI return in the project folder (`cache-chapter-analysis.yaml`, `cache-story-planning.yaml`, `cache-blog-generation.yaml`). If the file exists, that stage’s AI call is skipped (5.1, SG-25, SG-26, 7.5). Delete the file to regenerate. Invalid cache fails clearly.
