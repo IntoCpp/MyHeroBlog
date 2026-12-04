@@ -65,7 +65,8 @@ src/microblogger/
     files.py                     # safe YAML load/save, atomic write, path resolution
     source.py                    # source reader: .txt as UTF-8, .epub via ebooklib (§5.5)
     logging_setup.py             # console + file handler, log_verbose, redaction filter
-    env.py                       # loads the local .env file; shell variables win (§10)
+    env.py                       # loads the local .env file; shell variables win (§10); secret values for masking
+    clock.py                     # utc_now(), the one place the clock is read (tests pass a fixed clock)
     errors.py                    # exception hierarchy and exit codes
   generator/
     cli.py                       # argparse + main()
@@ -76,9 +77,9 @@ src/microblogger/
     validation.py                # post-generation checks (§5.6)
   blogger/
     cli.py                       # argparse + main(); publish / dry-run / testconn / reset dispatch
-    config.py                    # project.yaml loading and credential checks
+    config.py                    # project.yaml loading and origin check (credential checks in Phase 4)
     scheduler.py                 # pure due-time and next-entry functions
-    ledger.py                    # Ledger load/save/get/mark/add_time_adjustment/reset
+    ledger.py                    # LedgerFile: load/create/save, get, mark_*, add_time_adjustment, reset
     runner.py                    # publish run: loop, retry, stop-on-failure
   publishing/
     base.py                      # Publisher protocol, PublishResult, HealthResult
@@ -114,7 +115,7 @@ One pydantic model per contract. Each model sets `schema_version: Literal[1]` an
 | `GenerationRequest` | `generation-request.yaml` | `story.id` URL-safe; `source.document_path` required, extension `.txt` or `.epub`; at least one of `frequency` / `max_posts_per_calendar_day`; `models` values non-empty if present; `allow_research` defaults false (§7.1). |
 | `Chronicle` | `chronicle.yaml` | `entry_id` unique; `text` non-empty and ≤ `max_post_length` when present; first `publish_after` is zero; offsets non-decreasing in file order (§7.2). |
 | `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10). |
-| `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). |
+| `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). Each entry has `attempts`, `last_error`, and `error_permanent` (true when the last failure cannot be fixed by a retry; §6.4). |
 | `CacheFile` | `cache-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
 
 Durations: a `Duration` type parses `"0s"`, `"12h"`, `"1d"`, `"48h"` into `timedelta`.
@@ -332,7 +333,7 @@ Pure functions, no I/O:
 
 ```python
 def due_time(effective_origin: datetime, entry: ChronicleEntry) -> datetime: ...
-def next_entry(chronicle: Chronicle, ledger: Ledger) -> ChronicleEntry | None: ...
+def next_entry(chronicle: Chronicle, ledger: LedgerFile) -> ChronicleEntry | None: ...
     # first entry in chronicle order whose status is not "published"; absent in ledger = unpublished
 ```
 
@@ -354,7 +355,13 @@ Time adjustment worked example: origin 08:00, entries at `0s` and `12h`. Run at 
 - Otherwise (transient: network, rate limit, 5xx), retries up to 3 attempts in total, waiting 5 s before the second attempt and 15 s before the third. The sleep function is injected, so tests pass a no-op (T-5).
 - Each error is logged at ERROR level with its code and a redacted message (BL-14, ERR-6).
 
-After a failed entry, the run stops (BL-17). A later run retries that entry first, since it is still `failed`, which is retryable (§7.4). A permanent failure is retried on a later run only after the operator fixes content or config (BL-15). The runner therefore records `last_error` with `permanent: true|false`, and the retry rule checks that flag.
+After a failed entry, the run stops (BL-17). The ledger records the failure with `status: failed`, `last_error`, and `error_permanent` set from `PublishResult.permanent`.
+
+Retry rule for a later run, checked before anything is posted:
+
+- `failed` with `error_permanent: false` (transient): the entry is retried first, as an ordinary entry.
+- `failed` with `error_permanent: true`: the run posts nothing, logs the entry and the stored error, and exits 1. Nothing else is published, so the order is kept (BL-15, §7.4).
+- To retry a permanent failure, the operator fixes the cause (content or configuration), then sets that entry's `status` back to `unpublished` in `publication-ledger.yaml`. The next run clears `error_permanent` when the entry is published.
 
 Exit code 1 is returned when the run ends with any `failed` entry (ERR-4).
 
@@ -369,11 +376,11 @@ config    = load ProjectConfig                  (BL-1; no origin or credentials 
 chronicle = load Chronicle                      (BL-2; full validation, as in a normal run)
 ledger    = load if present; never created      (story_id check applies if present)
 for entry in chronicle order (all entries, regardless of ledger status):
-    DryRunPublisher.publish(entry.text)         (logs the would-be post; no waiting, no backoff)
+    DryRunPublisher.preview(entry.id, entry.text)  (logs the would-be post; no waiting, no backoff)
 report summary; exit 0 (exit 1 on any validation error)
 ```
 
-- `DryRunPublisher.publish(text)` logs `DRY RUN would publish <entry_id>: <text>` to the console and to `blogger.log`, and returns a successful `PublishResult` with `post_id=None` and `dry_run=True`.
+- `DryRunPublisher.preview(entry_id, text)` logs `DRY RUN would publish <entry_id>: <text>` to the console and to `blogger.log`, and returns a successful `PublishResult` with `post_id=None`. The dry-run loop calls `preview`, which has the entry id. `publish(text)` exists only to satisfy the Publisher protocol.
 - The purpose is validation: the operator sees every post, in order, and confirms the files are valid, without waiting for the schedule.
 - The dry run writes nothing: no ledger changes (including `time_adjustment`), no platform calls, and no ledger file created.
 - `dry_run: true` in `project.yaml` runs this same mode (§14).
@@ -382,7 +389,7 @@ Tests use `FakePublisher` or `DryRunPublisher`. They never construct `BlueskyPub
 
 ### 6.6 Ledger (`blogger/ledger.py`)
 
-Operations: `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `add_time_adjustment(delta)`, `save()`, and `reset()`.
+Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `add_time_adjustment(delta)` (negative lateness is refused), `save()`, and `reset()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
 
 ```python
 def reset(ledger: Ledger) -> Ledger:
@@ -521,19 +528,19 @@ Required test coverage (T-6) mapped to modules:
 | Schedule and offset computation | `tests/blogger/test_scheduler.py` |
 | Duration parsing | `tests/common/test_durations.py` |
 | Dry-run (`--dry-run`): accelerated, all entries listed, writes nothing | `tests/blogger/test_runner.py` |
-| `--testconn` without a chronicle | `tests/blogger/test_cli.py` |
-| `--reset-ledger --yes` resets all states and `time_adjustment` | `tests/blogger/test_ledger.py` |
-| Refuse reset without `--yes` (exit 2, ledger unchanged) | `tests/blogger/test_cli.py` |
+| `--testconn` without a chronicle | `tests/blogger/test_blog_cli.py` |
+| `--reset-ledger --yes` resets all states and `time_adjustment` | `tests/blogger/test_ledger.py`, `test_blog_cli.py` |
+| Refuse reset without `--yes` (exit 2, ledger unchanged) | `tests/blogger/test_blog_cli.py` |
 | Ledger duplicate skip (`published` not re-posted) | `tests/blogger/test_runner.py` |
 | Catch-up and time adjustment (BL-30): spacing kept, no burst in one run | `tests/blogger/test_scheduler.py`, `test_runner.py` |
 | Early exit when nothing due (exit 0, no post) | `tests/blogger/test_runner.py` |
 | Stop after first failure; retry transient up to 3 | `tests/blogger/test_runner.py` |
 | Permanent failure not retried in same run | `tests/blogger/test_runner.py` |
-| Story-id mismatch refused | `tests/blogger/test_runner.py` |
+| Story-id mismatch refused | `tests/blogger/test_ledger.py`, `test_blog_cli.py` |
 | Cache hit skips AI call (call count 0) | `tests/generator/test_cache.py` |
 | Invalid cache fails clearly, file kept | `tests/generator/test_cache.py` |
 | Post-check failure writes no chronicle | `tests/generator/test_validation.py` |
-| argparse options, `--help`, `-v`, `--dry-run` exclusivity | `tests/blogger/test_cli.py`, `tests/generator/test_cli.py` |
+| argparse options, `--help`, `-v`, `--dry-run` exclusivity | `tests/blogger/test_blog_cli.py`, `tests/generator/test_cli.py` |
 | Secrets redacted | `tests/common/test_logging.py` |
 | Adapter error translation (fake atproto client) | `tests/publishing/test_bluesky.py` |
 

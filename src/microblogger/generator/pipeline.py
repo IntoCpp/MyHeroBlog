@@ -10,11 +10,12 @@ and every check succeeded (ERR-3).
 import json
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel
 
+from microblogger.common.clock import utc_now
 from microblogger.common.files import load_yaml, resolve_project_paths, save_yaml_atomic
 from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
 from microblogger.common.models import Chronicle, GenerationRequest
@@ -26,10 +27,6 @@ from microblogger.generator.stages import STAGES, StageSpec
 from microblogger.generator.validation import validate_chronicle
 
 log = logging.getLogger(f"{LOGGER_NAME}.generator")
-
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def build_stage_input(

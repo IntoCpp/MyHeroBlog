@@ -8,6 +8,7 @@
 
 import logging
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 from microblogger.common.errors import GenerationError
 from microblogger.common.logging_setup import LOGGER_NAME
 from microblogger.generator.agent_runner import StageResult
+from microblogger.publishing.base import HealthResult, PublishResult
 from microblogger.generator.stages import (
     BlogGeneration,
     ChapterAnalysis,
@@ -170,3 +172,45 @@ def fake_runner() -> FakeStageRunner:
 def make_runner():
     """The FakeStageRunner class, for tests that need custom payloads or fail_on."""
     return FakeStageRunner
+
+
+class FakePublisher:
+    """Stands in for a platform. Returns scripted results in order, then successes.
+
+    Each call to publish() records the text, so tests can check order and count.
+    """
+
+    def __init__(self, results: list[PublishResult] | None = None) -> None:
+        self.results = list(results or [])
+        self.published: list[str] = []
+
+    def publish(self, text: str) -> PublishResult:
+        self.published.append(text)
+        if self.results:
+            return self.results.pop(0)
+        return PublishResult(ok=True, post_id=f"post-{len(self.published)}")
+
+    def healthcheck(self) -> HealthResult:
+        return HealthResult(ok=True, details=["fake publisher"])
+
+
+class FakeClock:
+    """A clock that tests set by hand. Calling it returns the current fake time."""
+
+    def __init__(self, start: datetime) -> None:
+        self.current = start
+
+    def __call__(self) -> datetime:
+        return self.current
+
+
+@pytest.fixture
+def make_publisher():
+    """The FakePublisher class, for tests that need scripted results."""
+    return FakePublisher
+
+
+@pytest.fixture
+def make_clock():
+    """The FakeClock class."""
+    return FakeClock

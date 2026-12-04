@@ -47,11 +47,45 @@ Exit codes: `0` success; `1` an error (the reason is in the console and in `gene
 
 ### Blogger: `mb-blog`
 
-Not yet available. It arrives in Phase 3 (fake publisher) and Phase 4 (Bluesky).
+`mb-blog` publishes the entries of `chronicle.yaml` that are due. It records every outcome in `publication-ledger.yaml`, so an entry that was published is never posted again. It reads `project.yaml` for the platform, the start time (`publishing.origin`), and the dry-run setting.
+
+```powershell
+uv run mb-blog test_data\the_gift_of_the_magi --dry-run
+uv run mb-blog test_data\the_gift_of_the_magi
+uv run mb-blog test_data\the_gift_of_the_magi --reset-ledger --yes
+uv run mb-blog test_data\the_gift_of_the_magi -v
+uv run mb-blog --help
+```
+
+| Command | What it does |
+| --- | --- |
+| `mb-blog PROJECT_DIR` | Publishes the entries that are due now, in order. Stops at the first failure. If nothing is due, it says so and exits 0. If `dry_run: true` is set in `project.yaml`, it behaves as `--dry-run`. |
+| `--dry-run` | Lists every post in order, without waiting. Publishes nothing and writes nothing. The ledger is not created. |
+| `--reset-ledger --yes` | Sets every entry back to unpublished and the time adjustment to `0s`. The chronicle is not changed. Without `--yes` the command refuses and exits 2. |
+| `-v`, `--verbose` | Adds debug lines to the console and to `blogger.log`. |
+| `--testconn` | Not available yet. It arrives in Phase 4 and exits 1 with a message until then. |
+
+Notes:
+
+- A publish run needs `publishing.origin` in `project.yaml`. A dry run does not.
+- Each late post moves the schedule. Later posts keep their spacing from the time the previous post actually went out, and no burst of overdue posts goes out in one run.
+- Transient errors are retried after 5 s and 15 s. A permanent error is not retried. It is recorded in the ledger, and later runs stop at that entry. To retry it, fix the cause, then set that entry's `status` back to `unpublished` in `publication-ledger.yaml`.
+- Real publishing (Bluesky) is not available yet, so a publish run stops with a message until Phase 4. The dry run works now.
+- Exit codes: `0` success, nothing due, or dry run; `1` an error or a failed entry; `2` bad arguments.
 
 ## Developer
 
 Design and test strategy: [`design.md`](design.md) §11 (testing design) and §3 (repository layout). The folder readmes describe each part of the code.
+
+### Dry run for developers
+
+The dry run is the quickest check that a chronicle is valid and reads in order. It needs no account and waits for nothing:
+
+```powershell
+uv run mb-blog test_data\the_gift_of_the_magi --dry-run
+```
+
+The output lines `DRY RUN would publish e-0001: ...` show what a real run would post. The same lines are written to `blogger.log` in the project folder.
 
 ### Running the tests
 
@@ -75,6 +109,8 @@ Useful variations:
 | --- | --- |
 | Show each test name | `uv run pytest -v` |
 | Run one test file | `uv run pytest tests/common/test_models.py` |
+| Run one folder | `uv run pytest tests/blogger` |
+| Run one test by name | `uv run pytest tests/blogger/test_runner.py::test_transient_failure_after_three_attempts_stops_the_run` |
 | Run tests whose name matches a word | `uv run pytest -k epub` |
 | Stop at the first failure | `uv run pytest -x` |
 

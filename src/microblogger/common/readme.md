@@ -1,6 +1,6 @@
 # common
 
-Code shared by both utilities: the file contracts, file I/O, durations, the source reader, logging, `.env` loading, and the error types.
+Code shared by both utilities: the file contracts, file I/O, durations, the source reader, logging, `.env` loading, the clock, and the error types.
 
 | Module | Purpose |
 | --- | --- |
@@ -10,8 +10,9 @@ Code shared by both utilities: the file contracts, file I/O, durations, the sour
 | `files.py` | `load_yaml` (validates and names the field on error), `save_yaml_atomic` (temp file plus replace), `resolve_project_paths`. |
 | `source.py` | `read_source`: plain text (UTF-8) or EPUB (reading order, markup removed). |
 | `logging_setup.py` | `setup_logging` (console and file), `log_verbose` (debug lines, shown only with `-v`), and the redaction filter. |
-| `env.py` | `load_dotenv_file`: loads `.env`; variables already in the environment win. |
+| `env.py` | `load_dotenv_file`: loads `.env`; variables already in the environment win. `secret_values`: values of secret-like variables, for log masking. |
+| `clock.py` | `utc_now`: the only place that reads the clock for the utilities. Tests pass a fixed clock instead. |
 
 Tests for this package are in `tests/common/`.
 
-Phase 1 status: complete, with 75 tests passing (Phase 0 smoke test included).
+Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 so that both utilities share them.

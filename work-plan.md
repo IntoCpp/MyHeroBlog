@@ -147,7 +147,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 6. Phase 3: Blogger core with a fake publisher
+## 6. Phase 3: Blogger core with a fake publisher — DONE
 
 **Goal:** the complete publish logic (scheduling, ledger, time adjustment, retry, dry run, reset) tested without any platform.
 

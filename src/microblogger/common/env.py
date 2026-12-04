@@ -4,11 +4,24 @@ Variables already set in the environment win over .env, so a value exported in t
 or the Windows user settings is never replaced by the file.
 """
 
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 DEFAULT_ENV_FILE = ".env"
+_SECRET_NAME_PARTS = ("PASSWORD", "API_KEY", "TOKEN", "SECRET")
+_MIN_SECRET_LENGTH = 6  # shorter values would mask ordinary text in the logs
+
+
+def secret_values() -> list[str]:
+    """Values of environment variables whose names look like secrets, for log masking (BL-26)."""
+    return [
+        value
+        for name, value in os.environ.items()
+        if any(part in name.upper() for part in _SECRET_NAME_PARTS)
+        and len(value) >= _MIN_SECRET_LENGTH
+    ]
 
 
 def load_dotenv_file(path: str | Path | None = None) -> bool:

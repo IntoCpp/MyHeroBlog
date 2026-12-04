@@ -241,6 +241,9 @@ class LedgerEntry(BaseModel):
     platform_post_id: str | None = None
     attempts: int = Field(default=0, ge=0)
     last_error: str | None = None
+    # True when the last failure was permanent. A later run then stops at this entry until the
+    # operator fixes the cause and sets status back to unpublished (design §6.4).
+    error_permanent: bool = False
 
 
 class Ledger(_Contract):

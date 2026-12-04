@@ -6,18 +6,15 @@ Exit codes: 0 success; 1 a stated error (details in the console and generator.lo
 
 import argparse
 import logging
-import os
 import sys
 from collections.abc import Sequence
 
-from microblogger.common.env import load_dotenv_file
+from microblogger.common.env import load_dotenv_file, secret_values
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import resolve_project_paths
 from microblogger.common.logging_setup import LOGGER_NAME, setup_logging
 from microblogger.generator.agent_runner import StageRunner, UnavailableRunner
 from microblogger.generator.pipeline import run_generator
-
-_SECRET_NAME_PARTS = ("PASSWORD", "API_KEY", "TOKEN", "SECRET")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,18 +36,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_MIN_SECRET_LENGTH = 6  # shorter values would mask ordinary text in the logs
-
-
-def _secret_values() -> list[str]:
-    return [
-        value
-        for name, value in os.environ.items()
-        if any(part in name.upper() for part in _SECRET_NAME_PARTS)
-        and len(value) >= _MIN_SECRET_LENGTH
-    ]
-
-
 def main(argv: Sequence[str] | None = None, runner: StageRunner | None = None) -> int:
     args = build_parser().parse_args(argv)
     load_dotenv_file()
@@ -61,7 +46,7 @@ def main(argv: Sequence[str] | None = None, runner: StageRunner | None = None) -
         print(f"error: {exc}", file=sys.stderr)
         return exc.exit_code
 
-    setup_logging(paths.root, "generator.log", verbose=args.verbose, secrets=_secret_values())
+    setup_logging(paths.root, "generator.log", verbose=args.verbose, secrets=secret_values())
     logger = logging.getLogger(LOGGER_NAME)
     try:
         run_generator(paths.root, runner or UnavailableRunner())
