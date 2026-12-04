@@ -31,7 +31,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 3. Phase 0: Environment
+## 3. Phase 0: Environment — DONE
 
 **Goal:** a working Python project that installs with uv, runs pytest, and starts both utilities. The OpenAI key is requested here.
 
@@ -71,7 +71,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 4. Phase 1: Shared foundation
+## 4. Phase 1: Shared foundation — DONE
 
 **Goal:** everything both utilities need, with no generation, publishing, or AI logic.
 
@@ -108,7 +108,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 5. Phase 2: Story Generator without AI
+## 5. Phase 2: Story Generator without AI — DONE
 
 **Goal:** the whole generator pipeline, using a fake stage runner, so the cache, validation, and chronicle behaviour are proven before any AI call exists.
 

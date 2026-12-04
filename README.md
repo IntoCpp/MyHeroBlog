@@ -12,7 +12,48 @@ The stories and their associated posts are defined or generated in advance. The 
 
 The initial objective is to experiment with automated storytelling through microblogging platforms and observe how audiences interact with the characters and their stories.
 
-## Running the tests
+## User Manual
+
+### Story Generator: `mb-generate`
+
+`mb-generate` builds the Story Chronicle (`chronicle.yaml`) for one project folder. The project folder holds `generation-request.yaml` and the source document it names. See `test_data/the_gift_of_the_magi/` for an example.
+
+Usage, run from the project folder that contains `pyproject.toml`:
+
+```powershell
+uv run mb-generate test_data\the_gift_of_the_magi
+uv run mb-generate test_data\the_gift_of_the_magi -v
+uv run mb-generate --help
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `PROJECT_DIR` | The project folder. Required. |
+| `-v`, `--verbose` | Also show debug details (input sizes, prompt names) in the console and in `generator.log`. |
+| `-h`, `--help` | Show the usage and stop. |
+
+What a run does:
+
+- Reads `generation-request.yaml` and the source document.
+- For each of the three stages, uses its cache file if one exists (`cache-chapter-analysis.yaml`, `cache-story-planning.yaml`, `cache-blog-generation.yaml`). Otherwise it calls the AI model and saves the result to the cache file.
+- Checks the chronicle. If a check fails, nothing is written and the old `chronicle.yaml` is kept.
+- Writes `chronicle.yaml` last. Progress and errors go to the console and to `generator.log`.
+
+To regenerate one stage, delete its cache file and run again. Stages whose cache files are still present are not repeated.
+
+> **Current state (Phase 2):** the AI call is not wired in yet (Phase 5). A run succeeds only when all three cache files already exist. Without them, the run stops with a message that says the AI call is not available yet.
+
+Exit codes: `0` success; `1` an error (the reason is in the console and in `generator.log`); `2` bad arguments.
+
+### Blogger: `mb-blog`
+
+Not yet available. It arrives in Phase 3 (fake publisher) and Phase 4 (Bluesky).
+
+## Developer
+
+Design and test strategy: [`design.md`](design.md) §11 (testing design) and §3 (repository layout). The folder readmes describe each part of the code.
+
+### Running the tests
 
 Run these commands from the project folder (the one that contains `pyproject.toml`).
 
@@ -37,7 +78,15 @@ Useful variations:
 | Run tests whose name matches a word | `uv run pytest -k epub` |
 | Stop at the first failure | `uv run pytest -x` |
 
-A passing run ends with a line such as `75 passed`. The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+A passing run ends with a line such as `114 passed` (the number grows as tests are added). The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+
+### Project folders
+
+| Folder | Purpose |
+| --- | --- |
+| [src/microblogger/](src/microblogger/readme.md) | The Python package behind both utilities. |
+| [tests/](tests/readme.md) | Automated tests, run with pytest. |
+| [test_data/](test_data/readme.md) | Sample source documents and project folders for the tests. |
 
 ## 2. Development Approach
 

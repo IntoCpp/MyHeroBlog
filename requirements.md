@@ -174,7 +174,7 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 | SG-9 | Cover the source narrative at the requested **frequency** (and `max_posts_per_calendar_day` / `allowed_hours` when set) as closely as practical. `allowed_hours` applies **only during generation**, as a hint for choosing offsets (human posting hours). The Blogger does not shift due times to those hours. There is no separate “maximum total posts” quota. If the source cannot support a post at the next scheduled slot without inventing events, skip that slot, generate fewer posts, and record the shortfall in chronicle metadata. |
 | SG-10 | Write a Story Chronicle file that conforms to the schema in section 7.2. |
 | SG-11 | Be idempotent at the file level: a successful run overwrites the chronicle at the standard path; it does not append to an existing chronicle. |
-| SG-12 | Log progress (stage, errors, cache hit or miss) to the console and to `generator.log` in the project folder. Do not log API keys or secrets. |
+| SG-12 | Log progress (stage, errors, cache hit or miss, and for each AI call the model and the settings used) to the console and to `generator.log` in the project folder. Do not log API keys or secrets. |
 | SG-25 | After a successful AI call for a stage, write the returned analysis to that stage’s cache file (section 7.5). Do not leave a partial cache file on failure. |
 | SG-26 | If a stage’s cache file exists, skip the AI call for that stage and load the file. If the cache file exists but is invalid, fail with a clear error (the operator may delete it and re-run). |
 

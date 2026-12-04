@@ -1,0 +1,117 @@
+"""The Story Generator pipeline (design §5.2).
+
+request -> source text -> stage 1 -> stage 2 -> stage 3 -> validation -> chronicle.yaml
+
+Each stage is either read from its cache file or produced by one AI call, whose result is
+cached before the next stage starts. The chronicle is written last, and only if every stage
+and every check succeeded (ERR-3).
+"""
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from microblogger.common.files import load_yaml, resolve_project_paths, save_yaml_atomic
+from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
+from microblogger.common.models import Chronicle, GenerationRequest
+from microblogger.common.source import read_source
+from microblogger.generator.agent_runner import StageRunner
+from microblogger.generator.cache import load_cache, write_cache
+from microblogger.generator.chronicle_builder import build_chronicle_data
+from microblogger.generator.stages import STAGES, StageSpec
+from microblogger.generator.validation import validate_chronicle
+
+log = logging.getLogger(f"{LOGGER_NAME}.generator")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def build_stage_input(
+    spec: StageSpec,
+    request: GenerationRequest,
+    source_text: str,
+    previous: dict[str, BaseModel],
+) -> str:
+    """Text sent to the model for one stage: the request, the source (stage 1), and earlier output."""
+    lines = [
+        f"Story: {request.story.title}",
+        f"Character: {request.character.name} ({request.character.identity})",
+        f"Perspective: {request.character.perspective}",
+        f"Language: {request.content.language}",
+        f"Maximum post length: {request.content.max_post_length} characters",
+        "Guidelines:",
+        *[f"- {rule}" for rule in request.content.guidelines],
+    ]
+    if spec.name == "chapter_analysis":
+        lines += ["", "Source text:", source_text]
+    for name, payload in previous.items():
+        lines += [
+            "",
+            f"Output of stage {name}:",
+            json.dumps(payload.model_dump(mode="json"), ensure_ascii=False, indent=2),
+        ]
+    return "\n".join(lines)
+
+
+def run_generator(
+    project_dir: str | Path,
+    runner: StageRunner,
+    now: Callable[[], datetime] = utc_now,
+) -> Chronicle:
+    """Run the pipeline on one project folder and write chronicle.yaml. Returns the chronicle."""
+    paths = resolve_project_paths(project_dir)
+
+    request = load_yaml(paths.generation_request, GenerationRequest)
+    log.info("request validated: story '%s'", request.story.id)
+
+    source_path = paths.root / request.source.document_path
+    source_text = read_source(source_path)
+    log.info("source read: %s (%d characters)", source_path.name, len(source_text))
+
+    cache_paths = {
+        "chapter_analysis": paths.cache_chapter_analysis,
+        "story_planning": paths.cache_story_planning,
+        "blog_generation": paths.cache_blog_generation,
+    }
+
+    payloads: dict[str, BaseModel] = {}
+    for spec in STAGES:
+        cache_path = cache_paths[spec.name]
+        cached = load_cache(cache_path, spec)
+        if cached is not None:
+            log.info("stage %s: cache hit (%s), AI call skipped", spec.name, cache_path.name)
+            payloads[spec.name] = cached
+            continue
+
+        model = getattr(request.generation.models, spec.model_key)
+        user_input = build_stage_input(spec, request, source_text, payloads)
+        log.info("stage %s: cache miss, AI call with model %s", spec.name, model)
+        log_verbose(
+            f"stage {spec.name}: input {len(user_input)} characters, prompt {spec.prompt_path.name}"
+        )
+
+        result = runner.run_stage(spec, user_input, model)
+        write_cache(cache_path, spec, result.payload, result.model, result.parameters, now())
+        log.info(
+            "stage %s: done; model %s; settings %s; cache written (%s)",
+            spec.name,
+            result.model,
+            result.parameters,
+            cache_path.name,
+        )
+        payloads[spec.name] = result.payload
+
+    blog = payloads["blog_generation"]
+    if not blog.entries:
+        log.warning("no entries were generated; the chronicle will be empty")
+
+    chronicle = validate_chronicle(build_chronicle_data(request, blog, now()))
+    save_yaml_atomic(paths.chronicle, chronicle)
+    log.info("chronicle written: %d entries (%s)", len(chronicle.entries), paths.chronicle.name)
+    return chronicle

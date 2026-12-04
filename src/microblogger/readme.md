@@ -11,4 +11,4 @@ The Python package behind both command-line utilities.
 
 Details of the design are in the design document (`design.md`, replaced by a Design section in the root README at the end of the coding phase).
 
-Phase 0 status: skeleton only. `__version__` is `0.1.0`. Both `cli.py` modules are stubs.
+Status: `common/` and `generator/` are complete for Phase 2 (the generator runs with cache files and a fake runner; the AI call comes in Phase 5). `blogger/` and `publishing/` are still stubs.

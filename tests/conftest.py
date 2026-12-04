@@ -2,13 +2,29 @@
 
 - project_dir: a copy of the sample project, so tests never change the fixture.
 - epub_source: a small EPUB built in the test (no copyrighted text, fast to create).
+- fake_runner / canned_payloads: a stage runner that makes no AI call (Phase 2 tests).
+- detach_logging: removes the handlers that setup_logging adds, after each test.
 """
 
+import logging
 import shutil
 from pathlib import Path
 
 import pytest
 from ebooklib import epub
+from pydantic import BaseModel
+
+from microblogger.common.errors import GenerationError
+from microblogger.common.logging_setup import LOGGER_NAME
+from microblogger.generator.agent_runner import StageResult
+from microblogger.generator.stages import (
+    BlogGeneration,
+    ChapterAnalysis,
+    ChapterSummary,
+    PlannedPost,
+    StageSpec,
+    StoryPlan,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_PROJECT = REPO_ROOT / "test_data" / "the_gift_of_the_magi"
@@ -51,3 +67,106 @@ def epub_source(tmp_path: Path) -> Path:
     path = tmp_path / "test-book.epub"
     epub.write_epub(str(path), book)
     return path
+
+
+@pytest.fixture(autouse=True)
+def detach_logging():
+    """setup_logging attaches handlers and turns off propagation; undo both after each test."""
+    yield
+    logger = logging.getLogger(LOGGER_NAME)
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
+    logger.propagate = True
+
+
+def build_canned_payloads() -> dict[str, BaseModel]:
+    """Stage outputs that match the sample chronicle (three entries: 0s, 12h, 24h)."""
+    return {
+        "chapter_analysis": ChapterAnalysis(
+            chapters=[
+                ChapterSummary(
+                    title="Christmas Eve",
+                    events=["Della counts her savings", "Della sells her hair"],
+                    characters=["Della", "Madame Sofronie"],
+                )
+            ],
+            running_summary="Della looks for a gift for Jim on Christmas Eve.",
+        ),
+        "story_planning": StoryPlan(
+            planned_posts=[
+                PlannedPost(slot_index=0, publish_after="0s", event_refs=["savings"]),
+                PlannedPost(slot_index=1, publish_after="12h", event_refs=["hair sale"]),
+                PlannedPost(slot_index=2, publish_after="24h", event_refs=["the watch chain"]),
+            ],
+        ),
+        "blog_generation": BlogGeneration(
+            entries=[
+                {
+                    "entry_id": "e-0001",
+                    "publish_after": "0s",
+                    "text": "One dollar and eighty-seven cents. Tomorrow is Christmas.",
+                    "in_story_time": "Christmas Eve, afternoon",
+                },
+                {
+                    "entry_id": "e-0002",
+                    "publish_after": "12h",
+                    "text": "Twenty dollars for my hair. I did not let myself think.",
+                    "in_story_time": "Christmas Eve, after the sale",
+                },
+                {
+                    "entry_id": "e-0003",
+                    "publish_after": "24h",
+                    "text": "Jim's watch will have a chain at last.",
+                    "in_story_time": "Christmas Eve, waiting",
+                },
+            ],
+            generator_notes="Canned entries for tests.",
+        ),
+    }
+
+
+class FakeStageRunner:
+    """Stands in for the AI runner. Records each call and returns canned payloads.
+
+    fail_on: name of a stage that raises GenerationError instead of returning.
+    """
+
+    def __init__(
+        self,
+        payloads: dict[str, BaseModel] | None = None,
+        fail_on: str | None = None,
+    ) -> None:
+        self.payloads = payloads if payloads is not None else build_canned_payloads()
+        self.fail_on = fail_on
+        self.calls: list[tuple[str, str, str]] = []  # (stage name, model, user input)
+
+    def run_stage(self, spec: StageSpec, user_input: str, model: str) -> StageResult:
+        self.calls.append((spec.name, model, user_input))
+        if spec.name == self.fail_on:
+            raise GenerationError(f"fake failure in stage {spec.name}")
+        return StageResult(
+            payload=self.payloads[spec.name],
+            model=model,
+            parameters={"fake": True},
+        )
+
+    @property
+    def stage_names(self) -> list[str]:
+        return [name for name, _, _ in self.calls]
+
+
+@pytest.fixture
+def canned_payloads() -> dict[str, BaseModel]:
+    return build_canned_payloads()
+
+
+@pytest.fixture
+def fake_runner() -> FakeStageRunner:
+    return FakeStageRunner()
+
+
+@pytest.fixture
+def make_runner():
+    """The FakeStageRunner class, for tests that need custom payloads or fail_on."""
+    return FakeStageRunner

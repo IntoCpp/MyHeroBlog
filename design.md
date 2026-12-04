@@ -217,13 +217,19 @@ These models are the cache payload schema. A cache file is valid only if its pay
 The only module that imports the OpenAI Agents SDK.
 
 ```python
+@dataclass(frozen=True)
+class StageResult:
+    payload: BaseModel            # validated against spec.payload_model
+    model: str                    # model actually used (logged, cached)
+    parameters: dict[str, Any]    # settings used for the call (logged, cached; SG-12, §7.5)
+
 class StageRunner(Protocol):
-    def run_stage(self, spec: StageSpec, user_input: str, model: str,
-                  tools: list) -> BaseModel: ...
+    def run_stage(self, spec: StageSpec, user_input: str, model: str) -> StageResult: ...
 ```
 
-- Real implementation `OpenAIStageRunner`: builds an `Agent(name=..., model=model, instructions=prompt_text, output_type=spec.payload_model, tools=tools)` and runs it with `Runner.run_sync` (or the async equivalent wrapped in `asyncio.run`).
-- `tools`: empty unless `generation.allow_research` is true. Then the web search tool is added (SG-22). The research flag and the warning in the request file are the only switch. The exact tool name is finalised in Phase 5 (§14).
+- Phase 2 status: `UnavailableRunner` is the default for `mb-generate`. It raises `GenerationError` ("needs an AI call ... added in Phase 5"). Stages with a valid cache file run without it.
+- Real implementation `OpenAIStageRunner` (Phase 5): builds an `Agent(name=..., model=model, instructions=prompt_text, output_type=spec.payload_model, tools=tools)` and runs it with `Runner.run_sync` (or the async equivalent wrapped in `asyncio.run`).
+- `tools`: chosen inside the runner, not passed in. Empty unless `generation.allow_research` is true. Then the web search tool is added (SG-22). The research flag and the warning in the request file are the only switch. The exact tool name is finalised in Phase 5 (§14).
 - Provider errors (auth, rate limit, network, timeout) are caught and re-raised as `GenerationError` with a readable message, and no secrets are included (NFR-5, SG-8 logging rule).
 - Tests inject a `FakeStageRunner` that returns canned payloads and counts calls. The cache-hit test asserts the call count is zero (T-6, T-7).
 
