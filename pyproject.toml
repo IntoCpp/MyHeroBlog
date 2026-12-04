@@ -1,0 +1,34 @@
+[project]
+name = "microblogger"
+version = "0.1.0"
+description = "Micro Blogger: publishes short character blog posts on social media from a predefined story."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "openai-agents",
+    "atproto",
+    "pydantic>=2",
+    "pyyaml",
+    "ebooklib",
+    "python-dotenv",
+]
+
+[project.scripts]
+mb-generate = "microblogger.generator.cli:main"
+mb-blog = "microblogger.blogger.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/microblogger"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

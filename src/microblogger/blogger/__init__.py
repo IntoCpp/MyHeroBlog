@@ -1,0 +1,1 @@
+"""Blogger package (mb-blog)."""
