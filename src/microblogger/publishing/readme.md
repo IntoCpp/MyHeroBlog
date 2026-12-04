@@ -21,4 +21,4 @@ Full design: [design.md](../../../design.md) §7. This readme is the summary for
 
 ## Status
 
-Phase 3: `base.py` and `dry_run.py` are complete and tested. `bluesky.py` and `factory.py` are added in Phase 4.
+Phase 3: `base.py` and `dry_run.py` are complete and tested. Phase 4: `bluesky.py` (the only module that imports `atproto`) and `factory.py` are complete. The error mapping is recorded in `design.md` §14 item 7. Tests use a fake client, so no test reaches the network.

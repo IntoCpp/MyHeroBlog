@@ -12,6 +12,7 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     BeforeValidator,
+    ConfigDict,
     Field,
     PlainSerializer,
     field_validator,
@@ -196,12 +197,29 @@ class Chronicle(_Contract):
 # --- Project Configuration (project.yaml) ----------------------------------------------
 
 
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 class AccountConfig(BaseModel):
     """Names of the environment variables that hold the credentials (never the values)."""
+
+    # Pydantic error text would otherwise repeat the rejected input, which could be a password.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     handle_env: str = Field(min_length=1)
     app_password_env: str = Field(min_length=1)
     service_url: str = "https://bsky.social"
+
+    @field_validator("handle_env", "app_password_env")
+    @classmethod
+    def _is_variable_name(cls, value: str) -> str:
+        # The message deliberately does not repeat the value: a mistyped secret must not reach the logs.
+        if not ENV_NAME.match(value):
+            raise ValueError(
+                "must be the name of an environment variable (letters, digits and underscores); "
+                "put the value in the environment or in .env, not in project.yaml"
+            )
+        return value
 
 
 class PublishingConfig(BaseModel):

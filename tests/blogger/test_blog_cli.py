@@ -63,11 +63,67 @@ def test_dry_run_with_reset_is_refused(project_dir):
     assert excinfo.value.code == 2
 
 
-def test_testconn_is_a_stub_until_phase_4(project_dir, capsys):
+HANDLE_VAR = "BLUESKY_HANDLE_FOR_TES_A"
+PASSWORD_VAR = "BLUESKY_APP_PASSWORD_FOR_TES_A"
+
+
+@pytest.fixture
+def no_credentials(monkeypatch):
+    monkeypatch.delenv(HANDLE_VAR, raising=False)
+    monkeypatch.delenv(PASSWORD_VAR, raising=False)
+
+
+def test_testconn_without_credentials_names_the_variables_and_exits_one(project_dir, no_credentials):
     code = main([str(project_dir), "--testconn"])
 
     assert code == 1
-    assert "not yet implemented" in capsys.readouterr().err
+    log = _log(project_dir)
+    assert HANDLE_VAR in log and PASSWORD_VAR in log
+
+
+def test_testconn_needs_no_chronicle(project_dir, make_publisher):
+    (project_dir / "chronicle.yaml").unlink()
+
+    code = main([str(project_dir), "--testconn"], publisher=make_publisher())
+
+    assert code == 0
+
+
+def test_testconn_reports_each_detail_line_and_passes(project_dir, make_publisher):
+    from microblogger.publishing.base import HealthResult
+
+    publisher = make_publisher(health=HealthResult(ok=True, details=["service: https://bsky.social"]))
+
+    code = main([str(project_dir), "--testconn"], publisher=publisher)
+
+    assert code == 0
+    log = _log(project_dir)
+    assert "service: https://bsky.social" in log
+    assert "connection check passed" in log
+
+
+def test_testconn_failure_exits_one(project_dir, make_publisher):
+    from microblogger.publishing.base import HealthResult
+
+    publisher = make_publisher(health=HealthResult(ok=False, details=["status: failed (auth)"]))
+
+    code = main([str(project_dir), "--testconn"], publisher=publisher)
+
+    assert code == 1
+    assert "connection check failed" in _log(project_dir)
+
+
+def test_testconn_never_prints_the_password(project_dir, make_publisher, monkeypatch, capsys):
+    from microblogger.publishing.base import HealthResult
+
+    secret = "abcd-efgh-ijkl-mnop"
+    monkeypatch.setenv(PASSWORD_VAR, secret)
+    leaky = HealthResult(ok=True, details=[f"debug echo {secret}"])
+
+    main([str(project_dir), "--testconn", "-v"], publisher=make_publisher(health=leaky))
+
+    assert secret not in _log(project_dir)
+    assert secret not in capsys.readouterr().out
 
 
 def test_sample_project_defaults_to_dry_run_and_writes_no_ledger_changes(project_dir):
@@ -106,14 +162,15 @@ def test_publish_run_needs_an_origin(project_dir, make_publisher):
     assert "publishing.origin is required" in _log(project_dir)
 
 
-def test_publish_run_without_an_adapter_stops_before_touching_the_ledger(project_dir, capsys):
-    _set_project(project_dir, dry_run=False)
+def test_publish_run_without_credentials_stops_before_touching_the_ledger(project_dir, no_credentials):
+    _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
     (project_dir / "publication-ledger.yaml").unlink()
 
     code = main([str(project_dir)])
 
     assert code == 1
-    assert "not available yet (added in Phase 4)" in _log(project_dir)
+    log = _log(project_dir)
+    assert HANDLE_VAR in log and PASSWORD_VAR in log
     assert not (project_dir / "publication-ledger.yaml").exists()
 
 

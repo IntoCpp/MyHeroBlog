@@ -208,7 +208,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 7. Phase 4: Bluesky adapter and connectivity
+## 7. Phase 4: Bluesky adapter and connectivity — DONE
 
 **Goal:** the real Bluesky adapter behind the publisher interface, with `--testconn` working for real. Automated tests still use fakes.
 

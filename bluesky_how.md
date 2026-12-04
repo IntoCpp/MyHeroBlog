@@ -66,7 +66,14 @@ $env:BLUESKY_APP_PASSWORD = "xxxx-xxxx-xxxx-xxxx"
 [Environment]::SetEnvironmentVariable("BLUESKY_APP_PASSWORD", "xxxx-xxxx-xxxx-xxxx", "User")
 ```
 
-Do not put these values in `project.yaml`, in any other file in the repository, or in a commit. The project checks for this (see the Phase 3 plan).
+**Or, a `.env` file in the project root** (the simplest option on your own computer). Copy `.env.example` to `.env` and fill in the two values. The file is git-ignored, so it is never committed. The project reads it when a command starts, and a variable already set in the environment takes precedence over the file.
+
+```text
+BLUESKY_HANDLE=micro-test.bsky.social
+BLUESKY_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx
+```
+
+Do not put these values in `project.yaml`, in any other file in the repository, or in a commit. The automated secrets check (`tests/test_secrets.py`) scans the committed files for this.
 
 ---
 

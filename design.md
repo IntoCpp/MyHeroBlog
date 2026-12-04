@@ -605,7 +605,19 @@ Status of each item after review.
 4. **Stage 1 chunking.** Decided (operator: OK). Simple heading regex, single-chunk fallback, running summary carried in the prompt.
 5. **Late entries.** Closed. Entries are never skipped. Lateness is applied as a time adjustment stored in the ledger (BL-30, §6.2, §6.3).
 6. **Dry-run skip marks.** Closed. The dry run writes nothing at all (BL-31).
-7. **Permanent error classification.** Deferred to Phase 3 (operator: OK). The adapter maps atproto errors to `permanent` by code, confirmed against the installed client.
+7. **Permanent error classification.** Decided in Phase 4 from the installed client (atproto 0.0.75, `atproto_client/request.py` and `exceptions.py`). Implemented in `publishing/bluesky.py` (`translate_error`):
+
+   | atproto error (HTTP status) | Class | `error_code` | `permanent` |
+   | --- | --- | --- | --- |
+   | `InvokeTimeoutError`, `NetworkError` (also 409, 413, 502), `httpx.TransportError` | transport | `network` | false |
+   | `RateLimitExceededError` (429) | rate limit | `rate_limited` | false |
+   | `RequestException` with status 5xx | server | `server` | false |
+   | `UnauthorizedError` (401, 403), `LoginRequiredError` | auth | `auth` | true |
+   | `BadRequestError` (400) | rejected request or content | `rejected` | true |
+   | `RequestException` with other status | rejected | `rejected` | true |
+   | anything else | unknown | `unexpected` | true |
+
+   Unknown errors are permanent on purpose: the run stops and the operator looks, instead of retrying without end. Known limit: an expired access token would return 400, which is treated as rejected. The client has session-refresh code (a `_refresh_lock` in `atproto_client/client.py`), but I have not confirmed that it covers this case. Check it in the first real run.
 8. **Backoff.** Decided (operator: 5 s, then 15 s). Three attempts per run; the waits are constants in `runner.py`.
 9. **Web search tool.** Deferred to Phase 5 (operator: OK). The openai-agents hosted web-search tool is used when `allow_research` is true. Confirm the tool name then.
 

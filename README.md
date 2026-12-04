@@ -63,14 +63,14 @@ uv run mb-blog --help
 | `--dry-run` | Lists every post in order, without waiting. Publishes nothing and writes nothing. The ledger is not created. |
 | `--reset-ledger --yes` | Sets every entry back to unpublished and the time adjustment to `0s`. The chronicle is not changed. Without `--yes` the command refuses and exits 2. |
 | `-v`, `--verbose` | Adds debug lines to the console and to `blogger.log`. |
-| `--testconn` | Not available yet. It arrives in Phase 4 and exits 1 with a message until then. |
+| `--testconn` | Checks the account. It logs in and reads the profile, and posts nothing. It needs `project.yaml` and the credentials, not the chronicle. It prints the service, the handle, and the result, never the password. If a credential variable is missing, it names it and exits 1. Setup: [`bluesky_how.md`](bluesky_how.md). |
 
 Notes:
 
 - A publish run needs `publishing.origin` in `project.yaml`. A dry run does not.
 - Each late post moves the schedule. Later posts keep their spacing from the time the previous post actually went out, and no burst of overdue posts goes out in one run.
 - Transient errors are retried after 5 s and 15 s. A permanent error is not retried. It is recorded in the ledger, and later runs stop at that entry. To retry it, fix the cause, then set that entry's `status` back to `unpublished` in `publication-ledger.yaml`.
-- Real publishing (Bluesky) is not available yet, so a publish run stops with a message until Phase 4. The dry run works now.
+- A publish run to Bluesky needs the two credential variables named in `project.yaml` (by default `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`), set in the environment or in `.env`. If one is missing, the run names it and stops before anything is posted.
 - Exit codes: `0` success, nothing due, or dry run; `1` an error or a failed entry; `2` bad arguments.
 
 ## Developer
@@ -115,6 +115,14 @@ Useful variations:
 | Stop at the first failure | `uv run pytest -x` |
 
 A passing run ends with a line such as `114 passed` (the number grows as tests are added). The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+
+### Secrets check
+
+`tests/test_secrets.py` scans the committed text files for password-shaped and API-key-shaped values, checks that `project.yaml` files hold only variable names, and checks that `.gitignore` covers `.env` and `*.log`. Run only this check with:
+
+```powershell
+uv run pytest tests/test_secrets.py
+```
 
 ### Project folders
 

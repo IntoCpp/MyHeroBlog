@@ -8,8 +8,8 @@ Full design: [design.md](../../../design.md) §6. This readme is the summary for
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--reset-ledger --yes`, and the `--testconn` stub. Checks argument rules, loads `.env`, sets up logging, maps errors to exit codes. |
-| `config.py` | Loads `project.yaml`. `require_origin` is checked only for a publish run, because a dry run does not need a start time. Credential checks come in Phase 4. |
+| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, sets up logging, maps errors to exit codes. |
+| `config.py` | Loads `project.yaml`. `require_origin` is checked only for a publish run, because a dry run does not need a start time. `require_credentials` names any missing variable (publish run and `--testconn`). |
 | `ledger.py` | `LedgerFile`: loads, creates, and saves `publication-ledger.yaml`. Gives each entry's state (unpublished when absent), records outcomes, adds lateness to the time adjustment, and resets. Refuses a ledger for another story. |
 | `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`. No I/O. |
 | `runner.py` | `run_publish` (the publish loop), `publish_with_retry` (3 attempts, waits of 5 s and 15 s, injected sleep), and `run_dry` (lists every entry in order). |
@@ -50,4 +50,4 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 ## Status
 
-Phase 3 (fake publisher) is complete: everything above works with the test publisher and the dry-run publisher. The Bluesky adapter, the factory, credential checks, and `--testconn` come in Phase 4.
+Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `bluesky_how.md` section 6).

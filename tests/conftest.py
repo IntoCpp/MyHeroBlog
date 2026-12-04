@@ -180,9 +180,14 @@ class FakePublisher:
     Each call to publish() records the text, so tests can check order and count.
     """
 
-    def __init__(self, results: list[PublishResult] | None = None) -> None:
+    def __init__(
+        self,
+        results: list[PublishResult] | None = None,
+        health: HealthResult | None = None,
+    ) -> None:
         self.results = list(results or [])
         self.published: list[str] = []
+        self.health = health or HealthResult(ok=True, details=["fake publisher"])
 
     def publish(self, text: str) -> PublishResult:
         self.published.append(text)
@@ -191,7 +196,7 @@ class FakePublisher:
         return PublishResult(ok=True, post_id=f"post-{len(self.published)}")
 
     def healthcheck(self) -> HealthResult:
-        return HealthResult(ok=True, details=["fake publisher"])
+        return self.health
 
 
 class FakeClock:

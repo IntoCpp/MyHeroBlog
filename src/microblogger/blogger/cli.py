@@ -4,26 +4,28 @@ Usage:
   mb-blog PROJECT_DIR [-v]                      publish due entries (or dry run if project.yaml says so)
   mb-blog PROJECT_DIR [-v] --dry-run            list the posts in order, publish nothing
   mb-blog PROJECT_DIR [-v] --reset-ledger --yes restore the ledger to a first-run state
-  mb-blog PROJECT_DIR --testconn                not available until Phase 4
+  mb-blog PROJECT_DIR [-v] --testconn           log in, read the profile, post nothing
 
 Exit codes: 0 success or nothing due; 1 a stated error or a failed entry; 2 bad arguments.
 """
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
 
-from microblogger.blogger.config import load_project_config, require_origin
+from microblogger.blogger.config import load_project_config, require_credentials, require_origin
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.runner import run_dry, run_publish
 from microblogger.common.env import load_dotenv_file, secret_values
-from microblogger.common.errors import ConfigError, MicroBloggerError
+from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import ProjectPaths, load_yaml, resolve_project_paths
 from microblogger.common.logging_setup import LOGGER_NAME, setup_logging
 from microblogger.common.models import Chronicle
 from microblogger.publishing.base import Publisher
 from microblogger.publishing.dry_run import DryRunPublisher
+from microblogger.publishing.factory import make_publisher
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument(
         "--testconn",
         action="store_true",
-        help="check the account connection (not available until Phase 4)",
+        help="check the account: log in and read the profile; post nothing",
     )
     modes.add_argument(
         "--reset-ledger",
@@ -75,10 +77,6 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
 
     load_dotenv_file()
 
-    if args.testconn:
-        print("mb-blog --testconn is not yet implemented (added in Phase 4).", file=sys.stderr)
-        return 1
-
     try:
         paths = resolve_project_paths(args.project_dir)
     except MicroBloggerError as exc:
@@ -90,6 +88,8 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
     try:
         if args.reset_ledger:
             return _reset(paths)
+        if args.testconn:
+            return _testconn(paths, publisher)
         return _publish(paths, dry_run=args.dry_run, publisher=publisher)
     except MicroBloggerError as exc:
         logger.error("%s", exc)
@@ -110,6 +110,24 @@ def _reset(paths: ProjectPaths) -> int:
     return 0
 
 
+def _testconn(paths: ProjectPaths, publisher: Publisher | None) -> int:
+    """Check the connection. Needs project.yaml and credentials, not the chronicle (CLI-4)."""
+    logger = logging.getLogger(LOGGER_NAME)
+    config = load_project_config(paths)
+    if publisher is None:
+        require_credentials(config, os.environ)
+        publisher = make_publisher(config, os.environ)
+
+    result = publisher.healthcheck()
+    for line in result.details:
+        logger.info("%s", line)
+    if result.ok:
+        logger.info("connection check passed")
+        return 0
+    logger.error("connection check failed")
+    return 1
+
+
 def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) -> int:
     config = load_project_config(paths)
     dry = dry_run or config.publishing.dry_run
@@ -122,10 +140,8 @@ def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) ->
 
     require_origin(config)
     if publisher is None:
-        raise ConfigError(
-            f"publishing to '{config.platform}' is not available yet (added in Phase 4). "
-            "Use --dry-run to check the chronicle."
-        )
+        require_credentials(config, os.environ)
+        publisher = make_publisher(config, os.environ)
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
     return run_publish(
