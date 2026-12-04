@@ -1,8 +1,8 @@
 schema_version: 1
 platform: bluesky
 account:
-  handle_env: "BLUESKY_HANDLE"          # set in the environment; do not put secrets in this file
-  app_password_env: "BLUESKY_APP_PASSWORD"
+  handle_env: BLUESKY_HANDLE_FOR_TES_A          # set in the environment; do not put secrets in this file
+  app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_A
   service_url: "https://bsky.social"    # optional override
 publishing:
   # Wall-clock time zero. Entry due time = origin + publish_after.

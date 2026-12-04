@@ -42,7 +42,7 @@ Design principles, taken from NFR-10 and G-4:
 | CLI | stdlib `argparse` | CLI-1. |
 | Tests | **pytest** | T-1. |
 
-Dependencies: openai-agents, atproto, pydantic, pyyaml, ebooklib. Dev: pytest. Nothing else (NFR-2).
+Dependencies: openai-agents, atproto, pydantic, pyyaml, ebooklib, python-dotenv. Dev: pytest. Nothing else (NFR-2).
 
 ---
 
@@ -65,6 +65,7 @@ src/microblogger/
     files.py                     # safe YAML load/save, atomic write, path resolution
     source.py                    # source reader: .txt as UTF-8, .epub via ebooklib (§5.5)
     logging_setup.py             # console + file handler, log_verbose, redaction filter
+    env.py                       # loads the local .env file; shell variables win (§10)
     errors.py                    # exception hierarchy and exit codes
   generator/
     cli.py                       # argparse + main()
@@ -114,7 +115,7 @@ One pydantic model per contract. Each model sets `schema_version: Literal[1]` an
 | `Chronicle` | `chronicle.yaml` | `entry_id` unique; `text` non-empty and ≤ `max_post_length` when present; first `publish_after` is zero; offsets non-decreasing in file order (§7.2). |
 | `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10). |
 | `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). |
-| `CacheFile` | `cache-*.yaml` | `stage` enum; `model`, `generated_at`; `payload` validated against the stage's payload model (§5.3). |
+| `CacheFile` | `cache-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
 
 Durations: a `Duration` type parses `"0s"`, `"12h"`, `"1d"`, `"48h"` into `timedelta`.
 

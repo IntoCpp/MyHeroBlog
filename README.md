@@ -12,6 +12,33 @@ The stories and their associated posts are defined or generated in advance. The 
 
 The initial objective is to experiment with automated storytelling through microblogging platforms and observe how audiences interact with the characters and their stories.
 
+## Running the tests
+
+Run these commands from the project folder (the one that contains `pyproject.toml`).
+
+First time only, install the dependencies:
+
+```powershell
+uv sync
+```
+
+Run the full test suite:
+
+```powershell
+uv run pytest
+```
+
+Useful variations:
+
+| Goal | Command |
+| --- | --- |
+| Show each test name | `uv run pytest -v` |
+| Run one test file | `uv run pytest tests/common/test_models.py` |
+| Run tests whose name matches a word | `uv run pytest -k epub` |
+| Stop at the first failure | `uv run pytest -x` |
+
+A passing run ends with a line such as `75 passed`. The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+
 ## 2. Development Approach
 
 This project is developed with the assistance of AI agents throughout the development process.

@@ -1,0 +1,104 @@
+"""Load, validate, and save the project files (design §4.2).
+
+Writes go through a temporary file and os.replace, so a failed write never leaves a
+half-written file (ERR-3, ERR-5).
+"""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TypeVar
+
+import yaml
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
+
+from microblogger.common.errors import FileMissingError, ValidationError
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def _describe(path: Path, error: PydanticValidationError) -> str:
+    lines = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item["loc"]) or "(whole file)"
+        message = item["msg"]
+        if message.startswith("Value error, "):
+            message = message[len("Value error, ") :]
+        lines.append(f"{path.name}: field '{location}': {message}")
+    return "\n".join(lines)
+
+
+def load_yaml(path: Path, model: type[ModelT]) -> ModelT:
+    """Read a YAML file and validate it against a model.
+
+    Raises FileMissingError if the file does not exist (ERR-2) and ValidationError if it
+    is not valid YAML or breaks a rule (ERR-1). The message names the file and the field.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileMissingError(f"required file not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValidationError(f"{path.name}: cannot read as UTF-8 text: {exc}") from exc
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValidationError(f"{path.name}: invalid YAML: {exc}") from exc
+    if data is None:
+        data = {}
+    try:
+        return model.model_validate(data)
+    except PydanticValidationError as exc:
+        raise ValidationError(_describe(path, exc)) from exc
+
+
+def save_yaml_atomic(path: Path, data: BaseModel) -> None:
+    """Write a model to YAML through a temporary file, then replace the target."""
+    path = Path(path)
+    text = yaml.safe_dump(
+        data.model_dump(mode="json"), sort_keys=False, allow_unicode=True
+    )
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+@dataclass(frozen=True)
+class ProjectPaths:
+    """Standard file names inside one project folder (requirements §4)."""
+
+    root: Path
+    generation_request: Path
+    chronicle: Path
+    project_config: Path
+    ledger: Path
+    generator_log: Path
+    blogger_log: Path
+    cache_chapter_analysis: Path
+    cache_story_planning: Path
+    cache_blog_generation: Path
+
+
+def resolve_project_paths(project_dir: str | Path) -> ProjectPaths:
+    """Return the standard paths for a project folder. The folder itself must exist (ERR-2)."""
+    root = Path(project_dir)
+    if not root.is_dir():
+        raise FileMissingError(f"project folder not found: {root}")
+    return ProjectPaths(
+        root=root,
+        generation_request=root / "generation-request.yaml",
+        chronicle=root / "chronicle.yaml",
+        project_config=root / "project.yaml",
+        ledger=root / "publication-ledger.yaml",
+        generator_log=root / "generator.log",
+        blogger_log=root / "blogger.log",
+        cache_chapter_analysis=root / "cache-chapter-analysis.yaml",
+        cache_story_planning=root / "cache-story-planning.yaml",
+        cache_blog_generation=root / "cache-blog-generation.yaml",
+    )
