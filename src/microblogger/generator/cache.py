@@ -25,12 +25,13 @@ def load_cache(path: Path, spec: StageSpec) -> BaseModel | None:
         cache = load_yaml(path, CacheFile)
     except MicroBloggerError as exc:
         raise GenerationError(
-            f"cache file {path.name} is invalid ({exc}). Delete it to run stage '{spec.name}' again."
+            f"cache file {path.name} is invalid ({exc}). This is a blocker: delete {path.name} "
+            f"to run stage '{spec.name}' again."
         ) from exc
     if cache.stage != spec.name:
         raise GenerationError(
             f"cache file {path.name} holds stage '{cache.stage}', not '{spec.name}'. "
-            "Delete it to run this stage again."
+            f"This is a blocker: delete {path.name} to run stage '{spec.name}' again."
         )
     try:
         return spec.payload_model.model_validate(cache.payload)
@@ -39,7 +40,7 @@ def load_cache(path: Path, spec: StageSpec) -> BaseModel | None:
         location = ".".join(str(part) for part in first["loc"]) or "(payload)"
         raise GenerationError(
             f"cache file {path.name} has an invalid payload at '{location}': {first['msg']}. "
-            f"Delete it to run stage '{spec.name}' again."
+            f"This is a blocker: delete {path.name} to run stage '{spec.name}' again."
         ) from exc
 
 

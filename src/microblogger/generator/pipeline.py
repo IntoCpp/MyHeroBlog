@@ -105,9 +105,6 @@ def run_generator(
         payloads[spec.name] = result.payload
 
     blog = payloads["blog_generation"]
-    if not blog.entries:
-        log.warning("no entries were generated; the chronicle will be empty")
-
     chronicle = validate_chronicle(build_chronicle_data(request, blog, now()))
     save_yaml_atomic(paths.chronicle, chronicle)
     log.info("chronicle written: %d entries (%s)", len(chronicle.entries), paths.chronicle.name)

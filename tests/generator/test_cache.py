@@ -50,7 +50,7 @@ def test_unparseable_file_says_how_to_recover(tmp_path):
     path = tmp_path / "cache-chapter-analysis.yaml"
     path.write_text("schema_version: [unclosed", encoding="utf-8")
 
-    with pytest.raises(GenerationError, match="Delete it to run stage 'chapter_analysis' again"):
+    with pytest.raises(GenerationError, match="This is a blocker: delete cache-chapter-analysis.yaml to run stage 'chapter_analysis' again"):
         load_cache(path, STAGES[0])
 
 

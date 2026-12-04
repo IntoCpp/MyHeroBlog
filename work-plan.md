@@ -143,6 +143,16 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 **Review gate (before Phase 3):** the operator reviews what this phase changed in the output contract, the cache, and the logs. If the chronicle or design needs to change, the change is made here, before the Blogger is built.
 
+**Review gate decisions (operator, recorded after the Phase 2 review):**
+
+- Empty chronicle: not valid. `Chronicle` requires at least one entry, so the generator and the Blogger both refuse it. A test that needs an empty chronicle builds one directly from the model.
+- Cache failure messages: each one starts with "This is a blocker", then names the file to delete and the stage to run again.
+- `allowed_hours` and `max_posts_per_calendar_day`: not checked by the generator. They are passed to the AI in the prompt only, and the operator expects the AI to follow them. No code check.
+- Plan and chronicle consistency (stage 2 plan against stage 3 entries): no check. Not needed.
+- Stage 1 chunking: still open, to be decided in Phase 5 with the real prompts.
+- Open to test later: the **threshold** for the stage 1 chunk size (or whatever limit is chosen). No value is fixed yet. Choose it after the first real runs in Phase 5, by comparing output quality and cost on a few sample sizes.
+- Not verified by the operator: requirements and design text matching the code. This was accepted as a known gap, not checked.
+
 **Report:** the suggested commit message for this phase.
 
 ---

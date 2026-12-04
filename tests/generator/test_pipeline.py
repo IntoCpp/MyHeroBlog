@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -133,14 +132,15 @@ def test_invalid_generated_chronicle_is_not_written(project_dir, make_runner, ca
     assert chronicle_path.read_text(encoding="utf-8") == before
 
 
-def test_empty_generation_warns_and_writes_an_empty_chronicle(project_dir, make_runner, canned_payloads, caplog):
+def test_empty_generation_is_refused_and_keeps_the_old_chronicle(project_dir, make_runner, canned_payloads):
     canned_payloads["blog_generation"] = BlogGeneration(entries=[])
+    chronicle_path = project_dir / "chronicle.yaml"
+    before = chronicle_path.read_text(encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING):
-        chronicle = _run(project_dir, make_runner(payloads=canned_payloads))
+    with pytest.raises(GenerationError, match="has no entries"):
+        _run(project_dir, make_runner(payloads=canned_payloads))
 
-    assert chronicle.entries == []
-    assert "no entries were generated" in caplog.text
+    assert chronicle_path.read_text(encoding="utf-8") == before
 
 
 def test_missing_source_document_is_reported(project_dir, fake_runner):

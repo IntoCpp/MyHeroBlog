@@ -131,8 +131,9 @@ def test_chronicle_accepts_valid_entries():
     Chronicle.model_validate(valid_chronicle())
 
 
-def test_chronicle_accepts_no_entries():
-    Chronicle.model_validate(valid_chronicle(entries=[]))
+def test_chronicle_rejects_no_entries():
+    with pytest.raises(ValidationError, match="needs at least one"):
+        Chronicle.model_validate(valid_chronicle(entries=[]))
 
 
 def test_chronicle_rejects_duplicate_entry_ids():

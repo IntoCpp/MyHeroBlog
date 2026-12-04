@@ -28,8 +28,9 @@ def test_valid_chronicle_is_returned_as_a_model():
     assert [entry.entry_id for entry in chronicle.entries] == ["e-0001", "e-0002"]
 
 
-def test_empty_chronicle_is_allowed():
-    assert validate_chronicle(_data([])).entries == []
+def test_empty_chronicle_is_refused():
+    with pytest.raises(GenerationError, match="has no entries; a chronicle needs at least one"):
+        validate_chronicle(_data([]))
 
 
 @pytest.mark.parametrize(
@@ -54,7 +55,7 @@ def test_rule_violations_stop_with_a_named_message(entries, expected):
 
 
 def test_schema_problem_is_reported_as_generation_error():
-    data = _data([])
+    data = _data([_entry("e-0001", "0s")])
     data["story"] = {"id": "story-1", "title": "", "character_name": "Della"}
 
     with pytest.raises(GenerationError, match="generated chronicle is not valid"):

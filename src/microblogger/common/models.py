@@ -161,6 +161,9 @@ class Chronicle(_Contract):
 
     @model_validator(mode="after")
     def _check_entries(self) -> "Chronicle":
+        if not self.entries:
+            raise ValueError("the chronicle has no entries; a chronicle needs at least one")
+
         seen: set[str] = set()
         for entry in self.entries:
             if entry.entry_id in seen:
