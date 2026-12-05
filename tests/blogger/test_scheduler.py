@@ -32,17 +32,33 @@ def _ledger(tmp_path, status_by_id: dict[str, str]) -> LedgerFile:
 
 
 def test_due_time_adds_the_entry_offset_to_the_effective_origin():
+    """Checks the basic due-time rule (BL-5): due time = origin + the entry's offset.
+
+    Expected: an entry at 12h is due 12 hours after the origin.
+    If it fails: due_time() computes the sum incorrectly, or the duration parsing is wrong.
+    """
     entry = ChronicleEntry(entry_id="e-0002", publish_after="12h", text="x")
 
     assert due_time(ORIGIN, entry) == ORIGIN + timedelta(hours=12)
 
 
 def test_effective_origin_adds_the_time_adjustment():
+    """Checks that accumulated lateness moves the origin later (BL-30).
+
+    Expected: origin + 90 s gives the effective origin.
+    If it fails: effective_origin() ignores time_adjustment.
+    """
     assert effective_origin(ORIGIN, timedelta(seconds=90)) == ORIGIN + timedelta(seconds=90)
 
 
 def test_worked_example_from_design_6_3(tmp_path):
-    """Origin 08:00, entries at 0s and 12h. The first post goes out 12 s late."""
+    """Reproduces the worked example in the design (section 6.3) for the catch-up rule.
+
+    Origin 08:00, entries at 0s and 12h. The first post goes out 12 s late, so the second post
+    is due at 20:00:12, not 20:00:00.
+    If it fails: the lateness is not carried into the next due time, which would make the
+    schedule drift from the design.
+    """
     chronicle = _chronicle("0s", "12h")
     ledger = _ledger(tmp_path, {})
 
@@ -60,6 +76,11 @@ def test_worked_example_from_design_6_3(tmp_path):
 
 
 def test_next_entry_is_the_first_unpublished_one_in_chronicle_order(tmp_path):
+    """Checks that next_entry() returns the first entry not yet published, in chronicle order.
+
+    Setup: e-0001 is published. Expected: e-0002 is returned.
+    If it fails: next_entry() does not follow chronicle order.
+    """
     chronicle = _chronicle("0s", "12h", "24h")
     ledger = _ledger(tmp_path, {"e-0001": "published"})
 
@@ -67,6 +88,12 @@ def test_next_entry_is_the_first_unpublished_one_in_chronicle_order(tmp_path):
 
 
 def test_next_entry_never_looks_past_an_unpublished_entry(tmp_path):
+    """Checks that entries are never skipped (BL-12): a later published entry does not move
+    the choice past an earlier unpublished one.
+
+    Setup: e-0002 is published but e-0001 is not. Expected: e-0001 is returned.
+    If it fails: next_entry() skips over unpublished entries. Posts would be left out.
+    """
     chronicle = _chronicle("0s", "12h", "24h")
     ledger = _ledger(tmp_path, {"e-0002": "published"})
 
@@ -74,6 +101,11 @@ def test_next_entry_never_looks_past_an_unpublished_entry(tmp_path):
 
 
 def test_a_failed_entry_is_returned_so_it_can_be_retried(tmp_path):
+    """Checks that a failed entry is still returned as the next one, so it is retried.
+
+    Expected: e-0001 (status failed) is returned.
+    If it fails: next_entry() treats failed as done and skips it.
+    """
     chronicle = _chronicle("0s", "12h")
     ledger = _ledger(tmp_path, {"e-0001": "failed"})
 
@@ -81,6 +113,11 @@ def test_a_failed_entry_is_returned_so_it_can_be_retried(tmp_path):
 
 
 def test_next_entry_is_none_when_everything_is_published(tmp_path):
+    """Checks that next_entry() returns None once every entry is published (the run is done).
+
+    Expected: None.
+    If it fails: run_publish() would keep looking for entries after the story is finished.
+    """
     chronicle = _chronicle("0s", "12h")
     ledger = _ledger(tmp_path, {"e-0001": "published", "e-0002": "published"})
 

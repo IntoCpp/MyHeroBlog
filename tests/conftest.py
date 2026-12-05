@@ -34,6 +34,12 @@ SAMPLE_PROJECT = REPO_ROOT / "tests" / "fixtures" / "the_gift_of_the_magi"
 
 @pytest.fixture
 def project_dir(tmp_path: Path) -> Path:
+    """A fresh copy of the sample project (tests/fixtures/the_gift_of_the_magi) in a temporary
+    folder. Tests may change its files freely.
+
+    If many tests fail with "required file not found" or a validation error, check the fixture
+    files first: a missing or edited file there breaks every test that uses this fixture.
+    """
     destination = tmp_path / "the_gift_of_the_magi"
     # The fixture is a copy kept under tests/; nothing in test_data is read. Cache files and logs are
     # left out in case someone copies a real project in.
@@ -43,6 +49,9 @@ def project_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def epub_source(tmp_path: Path) -> Path:
+    """A small EPUB with two chapters, built in the test. Chapter one has two paragraphs and
+    chapter two has one. Used to check EPUB reading (common/source.py).
+    """
     book = epub.EpubBook()
     book.set_identifier("microblogger-test-book")
     book.set_title("Test Book")
@@ -162,11 +171,13 @@ class FakeStageRunner:
 
 @pytest.fixture
 def canned_payloads() -> dict[str, BaseModel]:
+    """The three stage outputs that match the sample chronicle (see build_canned_payloads)."""
     return build_canned_payloads()
 
 
 @pytest.fixture
 def fake_runner() -> FakeStageRunner:
+    """A FakeStageRunner with the default canned output. Use make_runner for custom behaviour."""
     return FakeStageRunner()
 
 

@@ -42,6 +42,14 @@ def _scanned_paths() -> list[Path]:
 
 
 def test_committed_files_hold_no_credential_values():
+    """Checks that no committed text file contains a real-looking app password or API key.
+    Placeholders such as xxxx-xxxx-xxxx-xxxx are allowed.
+
+    Expected: no findings. The failure message names the file and the kind of value found, but
+    never the value itself.
+    If it fails: a secret was pasted into a scanned file. Remove it, and rotate the credential
+    if it was real. The file list is in SCANNED_FILES and SCANNED_GLOBS.
+    """
     findings = []
     for path in _scanned_paths():
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -55,6 +63,13 @@ def test_committed_files_hold_no_credential_values():
 
 
 def test_project_files_hold_variable_names_not_values():
+    """Checks that each sample project.yaml holds the names of the credential variables
+    (for example BLUESKY_HANDLE), never their values.
+
+    Expected: each handle_env and app_password_env value matches the variable-name pattern.
+    If it fails: a sample project file contains a value where a name should be. The message names
+    the file and the key.
+    """
     project_files = list(REPO_ROOT.glob("tests/fixtures/**/project.yaml"))
     assert project_files, "expected at least one fixture project.yaml"
 
@@ -66,6 +81,12 @@ def test_project_files_hold_variable_names_not_values():
 
 
 def test_gitignore_covers_env_files_and_logs():
+    """Checks that .gitignore excludes .env, log files and the secrets notes, so credentials and
+    logs cannot be committed by accident.
+
+    Expected: the entries ".env", "*.log", and "secrets.md" (or "secrets.*") are present.
+    If it fails: an entry was removed from .gitignore, and the next commit could include secrets.
+    """
     lines = {line.strip() for line in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()}
 
     assert ".env" in lines

@@ -23,18 +23,31 @@ _SECRET_SHAPES = (
 )
 
 
+def _longest_first(secrets: Iterable[str]) -> list[str]:
+    """Non-empty secrets, longest first, so a secret that contains a shorter one is masked whole."""
+    return sorted({secret for secret in secrets if secret}, key=len, reverse=True)
+
+
+def _replace_secrets(text: str, ordered_secrets: Iterable[str]) -> str:
+    for secret in ordered_secrets:
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+def mask_secrets(text: str, secrets: Iterable[str]) -> str:
+    """Replace every occurrence of the given secret values in text with REDACTED."""
+    return _replace_secrets(text, _longest_first(secrets))
+
+
 class RedactingFilter(logging.Filter):
     """Mask configured secret values and secret-shaped strings in log messages."""
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         super().__init__()
-        # Longest first, so a secret that contains a shorter one is masked whole.
-        self._secrets = sorted({s for s in secrets if s}, key=len, reverse=True)
+        self._secrets = _longest_first(secrets)
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        for secret in self._secrets:
-            message = message.replace(secret, REDACTED)
+        message = _replace_secrets(record.getMessage(), self._secrets)
         for shape in _SECRET_SHAPES:
             message = shape.sub(REDACTED, message)
         record.msg = message

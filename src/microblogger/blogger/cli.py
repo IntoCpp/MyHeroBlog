@@ -1,7 +1,8 @@
 """Command-line entry point for the Blogger (mb-blog). Design §6.1.
 
 Usage:
-  mb-blog PROJECT_DIR [-v]                      publish due entries (or dry run if project.yaml says so)
+  mb-blog PROJECT_DIR [-v]                      publish due entries (or a dry run, if
+                                                project.yaml says so)
   mb-blog PROJECT_DIR [-v] --dry-run            list the posts in order, publish nothing
   mb-blog PROJECT_DIR [-v] --reset-ledger --yes restore the ledger to a first-run state
   mb-blog PROJECT_DIR [-v] --testconn           log in, read the profile, post nothing
@@ -22,7 +23,7 @@ from microblogger.common.env import load_dotenv_file, secret_values
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import ProjectPaths, load_yaml, resolve_project_paths
 from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
-from microblogger.common.models import Chronicle
+from microblogger.common.models import Chronicle, ProjectConfig
 from microblogger.publishing.base import Publisher
 from microblogger.publishing.dry_run import DryRunPublisher
 from microblogger.publishing.factory import make_publisher
@@ -36,7 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
             "entries that are due now and records the result in publication-ledger.yaml."
         ),
     )
-    parser.add_argument("project_dir", help="project folder that contains project.yaml and chronicle.yaml")
+    parser.add_argument(
+        "project_dir", help="project folder that contains project.yaml and chronicle.yaml"
+    )
     parser.add_argument(
         "-v",
         "--verbose",
@@ -84,15 +87,7 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
         return exc.exit_code
 
     setup_logging(paths.root, "blogger.log", verbose=args.verbose, secrets=secret_values())
-    if args.reset_ledger:
-        mode = "reset ledger"
-    elif args.testconn:
-        mode = "connection test"
-    elif args.dry_run:
-        mode = "dry run"
-    else:
-        mode = "publish"
-    log_run_start("mb-blog", mode, paths.root)
+    log_run_start("mb-blog", _mode_name(args), paths.root)
     logger = logging.getLogger(LOGGER_NAME)
     try:
         if args.reset_ledger:
@@ -106,6 +101,23 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
     except Exception:
         logger.exception("unexpected error in the Blogger")
         return 1
+
+
+def _mode_name(args: argparse.Namespace) -> str:
+    """The run mode, as written in the run header of blogger.log."""
+    if args.reset_ledger:
+        return "reset ledger"
+    if args.testconn:
+        return "connection test"
+    if args.dry_run:
+        return "dry run"
+    return "publish"
+
+
+def _real_publisher(config: ProjectConfig) -> Publisher:
+    """The platform publisher, built from the credentials in the environment (BL-25)."""
+    require_credentials(config, os.environ)
+    return make_publisher(config, os.environ)
 
 
 def _reset(paths: ProjectPaths) -> int:
@@ -123,11 +135,7 @@ def _testconn(paths: ProjectPaths, publisher: Publisher | None) -> int:
     """Check the connection. Needs project.yaml and credentials, not the chronicle (CLI-4)."""
     logger = logging.getLogger(LOGGER_NAME)
     config = load_project_config(paths)
-    if publisher is None:
-        require_credentials(config, os.environ)
-        publisher = make_publisher(config, os.environ)
-
-    result = publisher.healthcheck()
+    result = (publisher or _real_publisher(config)).healthcheck()
     for line in result.details:
         logger.info("%s", line)
     if result.ok:
@@ -139,26 +147,19 @@ def _testconn(paths: ProjectPaths, publisher: Publisher | None) -> int:
 
 def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) -> int:
     config = load_project_config(paths)
-    dry = dry_run or config.publishing.dry_run
 
-    if dry:
+    if dry_run or config.publishing.dry_run:
         chronicle = load_yaml(paths.chronicle, Chronicle)
         if paths.ledger.is_file():
             LedgerFile.load(paths.ledger, chronicle.story.id)  # story check only; never created
         return run_dry(chronicle, DryRunPublisher())
 
-    require_origin(config)
-    if publisher is None:
-        require_credentials(config, os.environ)
-        publisher = make_publisher(config, os.environ)
+    origin = require_origin(config)
+    publisher = publisher or _real_publisher(config)
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
     return run_publish(
-        chronicle,
-        ledger,
-        origin=config.publishing.origin,
-        platform=config.platform,
-        publisher=publisher,
+        chronicle, ledger, origin=origin, platform=config.platform, publisher=publisher
     )
 
 

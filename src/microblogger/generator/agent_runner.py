@@ -26,6 +26,10 @@ TEMPERATURE = 0.4  # one setting for all stages in Phase 5; recorded with every 
 MAX_OUTPUT_TOKENS = 4000
 TOOLS: list[Any] = []  # no tools in Phase 5; web research is deferred (requirements SG-22)
 
+_KNOWN_PROVIDER_ERRORS = (AuthenticationError, RateLimitError, APIConnectionError, APITimeoutError)
+_DETAIL_LIMIT = 1000  # characters of the SDK's message kept in the log
+_PROMPT_HASH_LENGTH = 12  # enough to tell prompt versions apart in a cache file
+
 
 @dataclass(frozen=True)
 class StageResult:
@@ -41,11 +45,7 @@ class StageRunner(Protocol):
 
 
 def _prompt_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-
-
-_KNOWN_PROVIDER_ERRORS = (AuthenticationError, RateLimitError, APIConnectionError, APITimeoutError)
-_DETAIL_LIMIT = 1000  # characters of the SDK's message kept in the log
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:_PROMPT_HASH_LENGTH]
 
 
 def _error_detail(exc: Exception) -> str:
@@ -87,11 +87,14 @@ class OpenAIStageRunner:
             model_settings=settings,
             tools=TOOLS,
         )
-        log_verbose(f"stage {spec.name}: agent built with model {model}, output {spec.payload_model.__name__}")
+        log_verbose(
+            f"stage {spec.name}: agent built with model {model}, "
+            f"output {spec.payload_model.__name__}"
+        )
 
         try:
             result = Runner.run_sync(agent, user_input)
-        except Exception as exc:
+        except Exception as exc:  # the SDK raises many unrelated types; each becomes a stated error
             reason = _provider_message(exc)
             log.error("stage %s: %s", spec.name, reason)
             if not isinstance(exc, _KNOWN_PROVIDER_ERRORS):

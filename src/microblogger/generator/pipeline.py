@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from microblogger.common.clock import utc_now
+from microblogger.common.durations import format_duration
 from microblogger.common.errors import GenerationError
 from microblogger.common.files import load_yaml, resolve_project_paths, save_yaml_atomic
 from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
@@ -30,22 +31,40 @@ from microblogger.generator.validation import validate_chronicle
 log = logging.getLogger(f"{LOGGER_NAME}.generator")
 
 
+_NOT_SET = "not set"
+
+
+def _request_lines(request: GenerationRequest) -> list[str]:
+    """The parts of the request every stage prompt relies on (prompts/*.md, SG-7, SG-13)."""
+    schedule = request.schedule
+    frequency = format_duration(schedule.frequency) if schedule.frequency is not None else _NOT_SET
+    hours = schedule.allowed_hours
+    allowed_hours = ", ".join(str(hour) for hour in hours) if hours else _NOT_SET
+    return [
+        f"Story: {request.story.title}",
+        f"Character: {request.character.name} ({request.character.identity})",
+        f"Perspective: {request.character.perspective}",
+        f"Language: {request.content.language}",
+        f"Writing style: {request.content.writing_style or _NOT_SET}",
+        f"Maximum post length: {request.content.max_post_length} characters",
+        "Guidelines:",
+        *[f"- {rule}" for rule in request.content.guidelines],
+        "Schedule:",
+        f"- Frequency (time between posts): {frequency}",
+        f"- Maximum posts per calendar day: {schedule.max_posts_per_calendar_day or _NOT_SET}",
+        f"- Allowed hours (soft hint): {allowed_hours}",
+        f"- Timezone: {schedule.timezone}",
+    ]
+
+
 def build_stage_input(
     spec: StageSpec,
     request: GenerationRequest,
     source_text: str,
     previous: dict[str, BaseModel],
 ) -> str:
-    """Text sent to the model for one stage: the request, the source (stage 1), and earlier output."""
-    lines = [
-        f"Story: {request.story.title}",
-        f"Character: {request.character.name} ({request.character.identity})",
-        f"Perspective: {request.character.perspective}",
-        f"Language: {request.content.language}",
-        f"Maximum post length: {request.content.max_post_length} characters",
-        "Guidelines:",
-        *[f"- {rule}" for rule in request.content.guidelines],
-    ]
+    """Text sent to the model for one stage: the request, the source (stage 1), earlier output."""
+    lines = _request_lines(request)
     if spec.name == "chapter_analysis":
         lines += ["", "Source text:", source_text]
     for name, payload in previous.items():
@@ -57,15 +76,8 @@ def build_stage_input(
     return "\n".join(lines)
 
 
-def run_generator(
-    project_dir: str | Path,
-    runner: StageRunner,
-    now: Callable[[], datetime] = utc_now,
-) -> Chronicle:
-    """Run the pipeline on one project folder and write chronicle.yaml. Returns the chronicle."""
-    paths = resolve_project_paths(project_dir)
-
-    request = load_yaml(paths.generation_request, GenerationRequest)
+def _load_request(path: Path) -> GenerationRequest:
+    request = load_yaml(path, GenerationRequest)
     if request.generation.allow_research:
         # Refused rather than ignored: the operator asked for research the generator cannot do yet.
         raise GenerationError(
@@ -73,6 +85,17 @@ def run_generator(
             "(deferred after Phase 5). Set it to false in generation-request.yaml."
         )
     log.info("request validated: story '%s'", request.story.id)
+    return request
+
+
+def run_generator(
+    project_dir: str | Path,
+    runner: StageRunner,
+    now: Callable[[], datetime] = utc_now,
+) -> Chronicle:
+    """Run the pipeline on one project folder and write chronicle.yaml. Returns the chronicle."""
+    paths = resolve_project_paths(project_dir)
+    request = _load_request(paths.generation_request)
 
     source_path = paths.root / request.source.document_path
     source_text = read_source(source_path)

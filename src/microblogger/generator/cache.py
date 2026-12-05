@@ -12,7 +12,12 @@ from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from microblogger.common.errors import GenerationError, MicroBloggerError
-from microblogger.common.files import load_yaml, save_yaml_atomic
+from microblogger.common.files import (
+    error_location,
+    error_message,
+    load_yaml,
+    save_yaml_atomic,
+)
 from microblogger.common.models import CacheFile
 from microblogger.generator.stages import StageSpec
 
@@ -37,9 +42,10 @@ def load_cache(path: Path, spec: StageSpec) -> BaseModel | None:
         return spec.payload_model.model_validate(cache.payload)
     except PydanticValidationError as exc:
         first = exc.errors()[0]
-        location = ".".join(str(part) for part in first["loc"]) or "(payload)"
+        location = error_location(first, "(payload)")
         raise GenerationError(
-            f"cache file {path.name} has an invalid payload at '{location}': {first['msg']}. "
+            f"cache file {path.name} has an invalid payload at '{location}': "
+            f"{error_message(first)}. "
             f"This is a blocker: delete {path.name} to run stage '{spec.name}' again."
         ) from exc
 

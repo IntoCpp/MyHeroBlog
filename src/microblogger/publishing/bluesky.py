@@ -18,9 +18,10 @@ from atproto.exceptions import (
     UnauthorizedError,
 )
 
+from microblogger.common.logging_setup import REDACTED, mask_secrets
 from microblogger.publishing.base import HealthResult, PublishResult
 
-REDACTED = "***"
+__all__ = ["REDACTED", "BlueskyPublisher", "translate_error"]
 
 
 def translate_error(exc: BaseException, secrets: tuple[str, ...] = ()) -> PublishResult:
@@ -33,7 +34,7 @@ def translate_error(exc: BaseException, secrets: tuple[str, ...] = ()) -> Publis
     failure stops the run instead of retrying forever.
     """
     code, permanent = _classify(exc)
-    message = _redact(str(exc) or type(exc).__name__, secrets)
+    message = mask_secrets(str(exc) or type(exc).__name__, secrets)
     return PublishResult(ok=False, error_code=code, error_message=message, permanent=permanent)
 
 
@@ -54,12 +55,6 @@ def _classify(exc: BaseException) -> tuple[str, bool]:
     return "unexpected", True
 
 
-def _redact(text: str, secrets: tuple[str, ...]) -> str:
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        text = text.replace(secret, REDACTED)
-    return text
-
-
 class BlueskyPublisher:
     def __init__(
         self,
@@ -71,7 +66,7 @@ class BlueskyPublisher:
         self._handle = handle
         self._password = app_password
         self._service_url = service_url
-        self._factory = client_factory or (lambda base_url: Client(base_url))
+        self._factory = client_factory or Client
         self._client: Any = None  # logged in once per run, on the first post (BL-20)
 
     @property

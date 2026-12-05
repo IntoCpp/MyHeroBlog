@@ -1,4 +1,4 @@
-"""The publication ledger: what has been published, what failed, and the time adjustment (design §6.6).
+"""The publication ledger: what was published, what failed, and the time adjustment (design §6.6).
 
 Entries that are not in the file are unpublished. The ledger is saved after every entry
 outcome, so a crash loses at most the post in flight (BL-7, BL-16).
@@ -79,10 +79,10 @@ class LedgerFile:
         )
 
     def add_time_adjustment(self, lateness: timedelta) -> None:
-        """Add the lateness of one late publish (BL-30). Lateness is never negative in practice."""
+        """Add the lateness of one late publish (BL-30). Negative lateness means a clock problem."""
         if lateness < timedelta(0):
             raise ValueError("lateness cannot be negative; check the clock")
-        self.ledger.time_adjustment = self.ledger.time_adjustment + lateness
+        self.ledger.time_adjustment += lateness
 
     def reset(self) -> None:
         """Restore a first-run state (BL-27). Entries are kept, their outcomes are cleared."""

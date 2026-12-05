@@ -12,7 +12,7 @@ class MicroBloggerError(Exception):
 
 
 class ConfigError(MicroBloggerError):
-    """Project configuration is invalid or incomplete (for example a missing origin or credential)."""
+    """Project configuration is invalid or incomplete (for example no origin or credential)."""
 
 
 class FileMissingError(MicroBloggerError):

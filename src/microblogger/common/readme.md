@@ -44,6 +44,7 @@ Timestamps: stored as ISO 8601 with `Z` (UTC). Parsed with timezone; a naive tim
 - `load_yaml(path, model)`: reads UTF-8, parses YAML, validates with the model. Raises `FileMissingError` (ERR-2) or `ValidationError` (ERR-1). Each message names the file, the field path, and the problem.
 - `save_yaml_atomic(path, data)`: writes to `path.with_suffix(".tmp")`, flushes, then `os.replace`. Used for chronicle, ledger, and cache.
 - `resolve_project_paths(project_dir)`: returns a small dataclass with all standard paths (§4 of requirements). The utilities take only the folder and use this helper (CLI-2).
+- `error_location(error, default)` and `error_message(error)`: turn one Pydantic error into the field path and a readable message. Shared by `load_yaml`, the generator cache, and the chronicle validation, so every validation message has the same form.
 
 Atomic write on Windows: `os.replace` is atomic on the same volume and works on Windows. If the target is locked by an editor, the error is reported and nothing is deleted (ERR-5).
 
@@ -53,6 +54,7 @@ Atomic write on Windows: `os.replace` is atomic on the same volume and works on 
   - Console handler: INFO, or DEBUG when `-v` is given.
   - File handler appending to `generator.log` or `blogger.log` in the project folder (UTF-8). It also accepts DEBUG only when `-v` is given.
   - A `RedactingFilter` that masks any value from environment variables named in `ProjectConfig` (app password, tokens) and common secret patterns (BL-26).
+- `mask_secrets(text, secrets)`: replaces known secret values with `***`. Used by the filter and by the Bluesky adapter for error messages.
 - `log_verbose(text)`: the only way verbose debug lines are emitted. It logs at DEBUG level. Because both handlers accept DEBUG only with `-v`, it writes to the console and to the log file only when verbose is on (CLI-3). Raw `print` is not used for debug output.
 - Errors are logged at ERROR level so they always reach the console and the file (NFR-8, ERR-6). The console handler is always at least WARNING.
 

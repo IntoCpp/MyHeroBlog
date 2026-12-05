@@ -34,6 +34,11 @@ def _run(project_dir, publisher, now, sleeps):
 
 
 def test_nothing_due_exits_zero_and_publishes_nothing(project_dir, make_publisher, make_clock):
+    """Checks that a run before the first due time exits cleanly without posting.
+
+    Setup: the clock is one minute before the origin. Expected: EXIT_OK and no post.
+    If it fails: run_publish() compares due time with the clock in the wrong direction.
+    """
     publisher = make_publisher()
     sleeps = []
 
@@ -44,6 +49,12 @@ def test_nothing_due_exits_zero_and_publishes_nothing(project_dir, make_publishe
 
 
 def test_publishes_in_order_and_saves_after_each_entry(project_dir, make_publisher, make_clock):
+    """Checks that entries go out in chronicle order over three runs, one run per due time.
+
+    Expected: after each run the ledger on disk already shows the entry as published (so a crash
+    loses at most the post in flight, BL-16), and all three texts are posted in order.
+    If it fails: the ledger is not saved after each entry, or entries are posted out of order.
+    """
     publisher = make_publisher()
     sleeps = []
     chronicle, _ = _load(project_dir)
@@ -62,6 +73,13 @@ def test_publishes_in_order_and_saves_after_each_entry(project_dir, make_publish
 def test_a_late_first_entry_does_not_make_the_next_one_due_in_the_same_run(
     project_dir, make_publisher, make_clock
 ):
+    """Checks the no-burst rule (BL-30): a late first post does not release the second post.
+
+    Setup: the clock is 13h after the origin, so entry 1 (due at 0s) is 13h late; entry 2 is due
+    at 12h, which the time adjustment shifts to 25h.
+    Expected: only one post in this run, and time_adjustment is 13h.
+    If it fails: run_publish() does not re-check due time after adding the lateness.
+    """
     publisher = make_publisher()
     sleeps = []
 
@@ -74,6 +92,11 @@ def test_a_late_first_entry_does_not_make_the_next_one_due_in_the_same_run(
 
 
 def test_published_entries_are_never_posted_again(project_dir, make_publisher, make_clock):
+    """Checks that an entry already marked published in the ledger is skipped (no duplicate post).
+
+    Setup: e-0001 is recorded as published. Expected: only e-0002 is posted.
+    If it fails: next_entry() or run_publish() ignores the ledger status.
+    """
     chronicle, ledger = _load(project_dir)
     ledger.mark_published("e-0001", "bluesky", "at://post/1", ORIGIN, attempts=1)
     ledger.save()
@@ -88,6 +111,12 @@ def test_published_entries_are_never_posted_again(project_dir, make_publisher, m
 def test_transient_failure_is_retried_with_waits_of_5_and_15_seconds(
     project_dir, make_publisher, make_clock
 ):
+    """Checks the retry policy for temporary failures (BL-14, design 6.4).
+
+    Setup: the first two attempts fail with a network error, the third succeeds.
+    Expected: three attempts, sleeps of 5 s then 15 s, the entry is published with attempts=3.
+    If it fails: RETRY_DELAYS_SECONDS or publish_with_retry() changed.
+    """
     publisher = make_publisher([TRANSIENT, TRANSIENT, PublishResult(ok=True, post_id="at://1")])
     sleeps = []
 
@@ -102,6 +131,12 @@ def test_transient_failure_is_retried_with_waits_of_5_and_15_seconds(
 
 
 def test_transient_failure_after_three_attempts_stops_the_run(project_dir, make_publisher, make_clock):
+    """Checks that a temporary failure which persists through all attempts stops the run.
+
+    Setup: three network failures in a row. Expected: exit EXIT_FAILED after exactly three
+    attempts, the entry is "failed" with error_permanent False, and last_error is "network: timeout".
+    If it fails: the attempt limit (MAX_ATTEMPTS) or the failed-state recording changed.
+    """
     publisher = make_publisher([TRANSIENT, TRANSIENT, TRANSIENT])
     sleeps = []
 
@@ -118,6 +153,12 @@ def test_transient_failure_after_three_attempts_stops_the_run(project_dir, make_
 
 
 def test_permanent_failure_is_not_retried_and_stops_the_run(project_dir, make_publisher, make_clock):
+    """Checks that a permanent failure (for example rejected content) is not retried.
+
+    Expected: exactly one attempt, no sleep, EXIT_FAILED, the entry is recorded as failed with
+    error_permanent True, and the next entry is left unpublished.
+    If it fails: publish_with_retry() ignores result.permanent, or the run continues past a failure.
+    """
     publisher = make_publisher([PERMANENT])
     sleeps = []
 
@@ -132,6 +173,12 @@ def test_permanent_failure_is_not_retried_and_stops_the_run(project_dir, make_pu
 
 
 def test_later_run_refuses_to_retry_a_permanent_failure(project_dir, make_publisher, make_clock):
+    """Checks that a permanent failure saved by an earlier run blocks the next run.
+
+    Setup: the ledger records e-0001 as permanently failed. Expected: EXIT_FAILED, nothing posted.
+    If it fails: run_publish() no longer checks error_permanent at the start of a run. The
+    operator must fix the cause and reset the status by hand (see the log message).
+    """
     _, ledger = _load(project_dir)
     ledger.mark_failed("e-0001", "rejected: content too long", permanent=True, attempts=1)
     ledger.save()
@@ -144,6 +191,12 @@ def test_later_run_refuses_to_retry_a_permanent_failure(project_dir, make_publis
 
 
 def test_later_run_retries_a_transient_failure_first(project_dir, make_publisher, make_clock):
+    """Checks that a temporary failure from an earlier run is retried in the next run.
+
+    Setup: the ledger records e-0001 as failed but not permanent. Expected: EXIT_OK, e-0001 is
+    published, and its attempt count grows from 1 to 2.
+    If it fails: next_entry() skips failed entries, or the attempt count is not kept.
+    """
     _, ledger = _load(project_dir)
     ledger.mark_failed("e-0001", "network: timeout", permanent=False, attempts=1)
     ledger.save()
@@ -158,6 +211,12 @@ def test_later_run_retries_a_transient_failure_first(project_dir, make_publisher
 
 
 def test_dry_run_lists_every_entry_and_writes_nothing(project_dir, caplog):
+    """Checks that run_dry() logs every entry's text in order and writes nothing.
+
+    Expected: exit EXIT_OK, a "DRY RUN would publish <id>: <text>" line per entry, and the
+    ledger file is unchanged.
+    If it fails: run_dry() changed its output format, skipped entries, or wrote a file.
+    """
     chronicle, _ = _load(project_dir)
     ledger_path = project_dir / "publication-ledger.yaml"
     before = ledger_path.read_bytes()
@@ -169,3 +228,39 @@ def test_dry_run_lists_every_entry_and_writes_nothing(project_dir, caplog):
     for entry in chronicle.entries:
         assert f"DRY RUN would publish {entry.entry_id}: {entry.text}" in caplog.text
     assert ledger_path.read_bytes() == before
+
+
+def test_a_permanent_failure_reset_to_unpublished_by_hand_is_retried(
+    project_dir, make_publisher, make_clock
+):
+    """Checks the operator's recovery path: after a permanent failure is fixed, setting the
+    status back to unpublished by hand lets the entry post again.
+
+    Setup: e-0001 is permanently failed, and its status is set to unpublished while
+    error_permanent stays True. Expected: the entry is posted.
+    If it fails: the status check in run_publish() is too strict. This is the case the log
+    message "set its status to unpublished" describes.
+    """
+    _, ledger = _load(project_dir)
+    ledger.mark_failed("e-0001", "rejected: content too long", permanent=True, attempts=1)
+    ledger.ledger.entries["e-0001"].status = "unpublished"
+    ledger.save()
+    publisher = make_publisher()
+
+    code = _run(project_dir, publisher, make_clock(ORIGIN), [])
+
+    assert code == EXIT_OK
+    assert len(publisher.published) == 1
+
+
+def test_time_adjustment_is_logged_as_a_duration(project_dir, make_publisher, make_clock, caplog):
+    """Checks that the publish log line shows the time adjustment in project duration form.
+
+    Setup: the first post goes out 5 minutes late. Expected: the log says "time adjustment is
+    now 5m", not a timedelta form such as "0:05:00".
+    If it fails: runner.py logs ledger.time_adjustment without format_duration().
+    """
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        _run(project_dir, make_publisher(), make_clock(ORIGIN + timedelta(minutes=5)), [])
+
+    assert "time adjustment is now 5m" in caplog.text

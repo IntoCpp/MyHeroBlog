@@ -34,11 +34,23 @@ class _Client:
 
 
 def test_unsupported_platform_is_refused():
+    """Checks that the factory refuses a platform it does not support, rather than guessing.
+
+    Expected: ConfigError "unsupported platform 'mastodon'".
+    If it fails: make_publisher() would build a publisher for a platform that has no adapter.
+    """
     with pytest.raises(ConfigError, match="unsupported platform 'mastodon'"):
         make_publisher(_config(platform="mastodon"), {})
 
 
 def test_missing_variables_are_named_and_no_value_is_printed():
+    """Checks that when a credential variable is missing, the error names only that variable.
+    The value of the variable that is set (the handle) is not shown.
+
+    Expected: ConfigError naming the password variable, and neither the handle variable's name
+    nor its value appears.
+    If it fails: the error lists set variables too, or it prints a value.
+    """
     env = {HANDLE_VAR: "micro-test.bsky.social"}
 
     with pytest.raises(ConfigError) as excinfo:
@@ -51,12 +63,25 @@ def test_missing_variables_are_named_and_no_value_is_printed():
 
 
 def test_missing_credentials_lists_only_the_unset_names():
+    """Checks missing_credentials(), which the CLI uses before any work: it returns the names of
+    unset variables, in order, and an empty list when both are set.
+
+    Expected: [password] when only the handle is set, [handle, password] when neither is set,
+    and [] when both are set.
+    If it fails: the CLI would report the wrong missing variables, or block a valid setup.
+    """
     assert missing_credentials(_config(), {HANDLE_VAR: "x"}) == [PASSWORD_VAR]
     assert missing_credentials(_config(), {}) == [HANDLE_VAR, PASSWORD_VAR]
     assert missing_credentials(_config(), {HANDLE_VAR: "x", PASSWORD_VAR: "y"}) == []
 
 
 def test_publisher_uses_the_values_from_the_environment():
+    """Checks that the publisher is built from the variables named in project.yaml, with the
+    values read from the environment, and that it can publish.
+
+    Expected: a BlueskyPublisher that logs in with the handle and password from the environment.
+    If it fails: the factory reads the wrong variable, or passes values in the wrong order.
+    """
     client = _Client()
     env = {HANDLE_VAR: "micro-test.bsky.social", PASSWORD_VAR: SECRET_VALUE}
 

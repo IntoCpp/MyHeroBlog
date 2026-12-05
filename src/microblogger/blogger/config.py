@@ -5,6 +5,7 @@ Checks the publishing origin (publish runs only) and the credential variables (p
 """
 
 from collections.abc import Mapping
+from datetime import datetime
 
 from microblogger.common.errors import ConfigError
 from microblogger.common.files import ProjectPaths, load_yaml
@@ -16,13 +17,15 @@ def load_project_config(paths: ProjectPaths) -> ProjectConfig:
     return load_yaml(paths.project_config, ProjectConfig)
 
 
-def require_origin(config: ProjectConfig) -> None:
-    """A publish run needs the wall-clock time of the first post. A dry run does not."""
-    if config.publishing.origin is None:
+def require_origin(config: ProjectConfig) -> datetime:
+    """Return the wall-clock time of the first post, which a publish run needs (a dry run not)."""
+    origin = config.publishing.origin
+    if origin is None:
         raise ConfigError(
             "project.yaml: publishing.origin is required for a publish run "
             "(the wall-clock time of the first post, for example 2026-12-10T08:00:00Z)"
         )
+    return origin
 
 
 def require_credentials(config: ProjectConfig, env: Mapping[str, str]) -> None:

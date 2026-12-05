@@ -72,7 +72,7 @@ for stage in [chapter_analysis, story_planning, blog_generation]:
         load and validate it -> payload           (SG-26; invalid -> GenerationError, no overwrite)
         log "cache hit"
     else:
-        build stage input (request + source + previous payload)
+        build stage input (request incl. schedule and writing style + source (stage 1) + previous payloads)
         payload = agent_runner.run_stage(stage, input, model)   # single AI call
         save cache-<stage>.yaml atomically                       (SG-25)
         log "cache miss, AI call made"

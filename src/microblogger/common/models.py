@@ -6,6 +6,8 @@ Durations are read from strings such as "12h" and written back in the same form.
 
 import re
 from datetime import timedelta
+from itertools import pairwise
+from pathlib import PurePath
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -31,8 +33,9 @@ def _coerce_duration(value: Any) -> timedelta:
     raise ValueError("duration must be a string such as 0s, 12h or 1d")
 
 
-# The JSON schema says "0s", "12h" etc. The default timedelta schema is ISO 8601 ("PT12H"), which the
-# AI model was seen to return, so the schema is overridden. The parser accepts only the project form.
+# The JSON schema says "0s", "12h" etc. The default timedelta schema is ISO 8601 ("PT12H"), which
+# the AI model was seen to return, so the schema is overridden. The parser accepts only the
+# project form.
 Duration = Annotated[
     timedelta,
     BeforeValidator(_coerce_duration),
@@ -41,7 +44,9 @@ Duration = Annotated[
         {
             "type": "string",
             "pattern": r"^\d+[smhd]$",
-            "description": "Whole number with unit s, m, h or d, for example 0s, 30m, 12h, 1d. Not ISO 8601.",
+            "description": (
+                "Whole number with unit s, m, h or d, for example 0s, 30m, 12h, 1d. Not ISO 8601."
+            ),
         }
     ),
 ]
@@ -80,8 +85,7 @@ class SourceInfo(BaseModel):
     @field_validator("document_path")
     @classmethod
     def _supported_extension(cls, value: str) -> str:
-        suffix = value.lower().rsplit(".", 1)[-1] if "." in value else ""
-        if f".{suffix}" not in SUPPORTED_SOURCE_SUFFIXES:
+        if PurePath(value).suffix.lower() not in SUPPORTED_SOURCE_SUFFIXES:
             raise ValueError(
                 f"unsupported source format '{value}'; the file must end in .txt or .epub"
             )
@@ -103,7 +107,7 @@ class ScheduleInfo(BaseModel):
     @field_validator("allowed_hours")
     @classmethod
     def _hours_in_range(cls, value: list[int] | None) -> list[int] | None:
-        if value is not None and any(h < 0 or h > 23 for h in value):
+        if value is not None and any(not 0 <= hour <= 23 for hour in value):
             raise ValueError("allowed_hours values must be between 0 and 23")
         return value
 
@@ -174,34 +178,41 @@ class Chronicle(_Contract):
     def _check_entries(self) -> "Chronicle":
         if not self.entries:
             raise ValueError("the chronicle has no entries; a chronicle needs at least one")
+        _check_unique_ids(self.entries)
+        _check_offsets(self.entries)
+        _check_lengths(self.entries, self.content.max_post_length)
+        return self
 
-        seen: set[str] = set()
-        for entry in self.entries:
-            if entry.entry_id in seen:
-                raise ValueError(f"duplicate entry_id '{entry.entry_id}'")
-            seen.add(entry.entry_id)
 
-        if self.entries and self.entries[0].publish_after != timedelta(0):
+def _check_unique_ids(entries: list[ChronicleEntry]) -> None:
+    seen: set[str] = set()
+    for entry in entries:
+        if entry.entry_id in seen:
+            raise ValueError(f"duplicate entry_id '{entry.entry_id}'")
+        seen.add(entry.entry_id)
+
+
+def _check_offsets(entries: list[ChronicleEntry]) -> None:
+    """The first entry is at 0s and offsets never decrease in file order."""
+    first = entries[0]
+    if first.publish_after != timedelta(0):
+        raise ValueError(f"the first entry '{first.entry_id}' must have publish_after 0s")
+    for previous, current in pairwise(entries):
+        if current.publish_after < previous.publish_after:
             raise ValueError(
-                f"the first entry '{self.entries[0].entry_id}' must have publish_after 0s"
+                f"entry '{current.entry_id}' has an earlier publish_after than "
+                f"'{previous.entry_id}'; offsets must not decrease in file order"
             )
 
-        for previous, current in zip(self.entries, self.entries[1:]):
-            if current.publish_after < previous.publish_after:
-                raise ValueError(
-                    f"entry '{current.entry_id}' has an earlier publish_after than '{previous.entry_id}'; "
-                    "offsets must not decrease in file order"
-                )
 
-        limit = self.content.max_post_length
-        if limit is not None:
-            for entry in self.entries:
-                if len(entry.text) > limit:
-                    raise ValueError(
-                        f"entry '{entry.entry_id}' has {len(entry.text)} characters; "
-                        f"the limit is {limit}"
-                    )
-        return self
+def _check_lengths(entries: list[ChronicleEntry], limit: int | None) -> None:
+    if limit is None:
+        return
+    for entry in entries:
+        if len(entry.text) > limit:
+            raise ValueError(
+                f"entry '{entry.entry_id}' has {len(entry.text)} characters; the limit is {limit}"
+            )
 
 
 # --- Project Configuration (project.yaml) ----------------------------------------------
@@ -223,7 +234,8 @@ class AccountConfig(BaseModel):
     @field_validator("handle_env", "app_password_env")
     @classmethod
     def _is_variable_name(cls, value: str) -> str:
-        # The message deliberately does not repeat the value: a mistyped secret must not reach the logs.
+        # The message deliberately does not repeat the value: a mistyped secret must not reach
+        # the logs.
         if not ENV_NAME.match(value):
             raise ValueError(
                 "must be the name of an environment variable (letters, digits and underscores); "

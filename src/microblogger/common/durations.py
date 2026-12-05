@@ -14,7 +14,8 @@ def parse_duration(text: str) -> timedelta:
     match = _PATTERN.match(text.strip())
     if match is None:
         raise ValueError(
-            f"invalid duration {text!r}; use a whole number with s, m, h or d (for example 0s, 12h, 1d)"
+            f"invalid duration {text!r}; "
+            "use a whole number with s, m, h or d (for example 0s, 12h, 1d)"
         )
     seconds = int(match["value"]) * _UNIT_SECONDS[match["unit"]]
     return timedelta(seconds=seconds)

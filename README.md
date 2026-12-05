@@ -118,7 +118,17 @@ Useful variations:
 | Run tests whose name matches a word | `uv run pytest -k epub` |
 | Stop at the first failure | `uv run pytest -x` |
 
-A passing run ends with a line such as `114 passed` (the number grows as tests are added). The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+A passing run ends with a line such as `215 passed` (the number grows as tests are added). The tests never post to Bluesky and never call OpenAI, so they need no account, no API key, and no `.env` file.
+
+### Code quality check
+
+`ruff` checks the code in `src/` for style problems, unused imports, import order, and common bug patterns. Its settings are in `pyproject.toml` (`[tool.ruff]`). Run it from the project folder:
+
+```powershell
+uv run ruff check
+```
+
+A clean run prints `All checks passed!`. Many findings can be fixed automatically with `uv run ruff check --fix`.
 
 ### Secrets check
 
@@ -310,8 +320,9 @@ Design principles, taken from NFR-10 and G-4:
 | Logging | stdlib `logging` | NFR-8. |
 | CLI | stdlib `argparse` | CLI-1. |
 | Tests | **pytest** | T-1. |
+| Linting | **ruff** | Development only. Checks `src/`; settings in `pyproject.toml`. |
 
-Dependencies: openai-agents, atproto, pydantic, pyyaml, ebooklib, python-dotenv. Dev: pytest. Nothing else (NFR-2).
+Dependencies: openai-agents, atproto, pydantic, pyyaml, ebooklib, python-dotenv. Dev: pytest, ruff. Nothing else (NFR-2).
 
 ---
 

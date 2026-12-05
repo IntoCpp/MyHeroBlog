@@ -26,19 +26,19 @@ class _TextExtractor(HTMLParser):
         self._parts: list[str] = []
         self._skip_depth = 0
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _SKIPPED_TAGS:
             self._skip_depth += 1
         elif tag in _BLOCK_TAGS:
             self._parts.append("\n")
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in _SKIPPED_TAGS and self._skip_depth:
             self._skip_depth -= 1
         elif tag in _BLOCK_TAGS:
             self._parts.append("\n")
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if not self._skip_depth:
             self._parts.append(data)
 
@@ -55,7 +55,7 @@ def html_to_text(markup: str) -> str:
     return extractor.text()
 
 
-def _is_reading_content(item) -> bool:
+def _is_reading_content(item: epub.EpubItem) -> bool:
     """True for chapter text. The navigation document (table of contents) is excluded."""
     if isinstance(item, epub.EpubNav) or item.get_type() == ITEM_NAVIGATION:
         return False

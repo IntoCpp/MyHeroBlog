@@ -7,29 +7,35 @@ half-written file (ERR-3, ERR-5).
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
 
 import yaml
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_core import ErrorDetails
 
 from microblogger.common.errors import FileMissingError, ValidationError
 
-ModelT = TypeVar("ModelT", bound=BaseModel)
+_VALUE_ERROR_PREFIX = "Value error, "
+
+
+def error_location(error: ErrorDetails, default: str) -> str:
+    """The dotted path of the field a validation error refers to, or default for the whole model."""
+    return ".".join(str(part) for part in error["loc"]) or default
+
+
+def error_message(error: ErrorDetails) -> str:
+    """The message of a validation error, without the "Value error, " prefix Pydantic adds."""
+    return error["msg"].removeprefix(_VALUE_ERROR_PREFIX)
 
 
 def _describe(path: Path, error: PydanticValidationError) -> str:
-    lines = []
-    for item in error.errors():
-        location = ".".join(str(part) for part in item["loc"]) or "(whole file)"
-        message = item["msg"]
-        if message.startswith("Value error, "):
-            message = message[len("Value error, ") :]
-        lines.append(f"{path.name}: field '{location}': {message}")
-    return "\n".join(lines)
+    return "\n".join(
+        f"{path.name}: field '{error_location(item, '(whole file)')}': {error_message(item)}"
+        for item in error.errors()
+    )
 
 
-def load_yaml(path: Path, model: type[ModelT]) -> ModelT:
+def load_yaml[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     """Read a YAML file and validate it against a model.
 
     Raises FileMissingError if the file does not exist (ERR-2) and ValidationError if it
@@ -57,9 +63,7 @@ def load_yaml(path: Path, model: type[ModelT]) -> ModelT:
 def save_yaml_atomic(path: Path, data: BaseModel) -> None:
     """Write a model to YAML through a temporary file, then replace the target."""
     path = Path(path)
-    text = yaml.safe_dump(
-        data.model_dump(mode="json"), sort_keys=False, allow_unicode=True
-    )
+    text = yaml.safe_dump(data.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
     temp = path.with_name(path.name + ".tmp")
     try:
         temp.write_text(text, encoding="utf-8")

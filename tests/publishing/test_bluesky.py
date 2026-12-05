@@ -69,6 +69,13 @@ def _publisher(client: FakeClient) -> BlueskyPublisher:
     ],
 )
 def test_each_error_class_maps_to_transient_or_permanent(exc, code, permanent):
+    """Checks how each Bluesky/network error is classified: temporary (worth a retry) or permanent
+    (stop, for example bad credentials or rejected content). See design 14, item 7.
+
+    Expected: the error code and the permanent flag match the table in the parametrize list.
+    If it fails: translate_error() classifies that error differently. A permanent error would be
+    retried forever, or a temporary one would stop the run at once.
+    """
     result = translate_error(exc)
 
     assert result.ok is False
@@ -77,6 +84,11 @@ def test_each_error_class_maps_to_transient_or_permanent(exc, code, permanent):
 
 
 def test_error_messages_never_contain_the_password():
+    """Checks that a password echoed in an error message is masked before it is stored or logged.
+
+    Expected: the password is absent and the REDACTED marker is present.
+    If it fails: translate_error() no longer passes the message through mask_secrets().
+    """
     result = translate_error(ValueError(f"login with {PASSWORD} failed"), (PASSWORD,))
 
     assert PASSWORD not in result.error_message
@@ -84,6 +96,13 @@ def test_error_messages_never_contain_the_password():
 
 
 def test_successful_post_returns_the_uri_and_logs_in_once():
+    """Checks a normal session: two posts, one login (BL-20), and the post's address is returned
+    so the ledger can record it.
+
+    Expected: both texts are sent in order, the login happens once with the profile fetch off,
+    and the first result carries the post address (uri).
+    If it fails: the adapter logs in for every post (slow and rate-limited), or drops the post id.
+    """
     client = FakeClient()
     publisher = _publisher(client)
 
@@ -98,6 +117,13 @@ def test_successful_post_returns_the_uri_and_logs_in_once():
 
 
 def test_login_failure_is_reported_and_retried_on_the_next_publish():
+    """Checks that a failed login is reported as a permanent auth error, and that the next publish
+    tries to log in again instead of staying stuck.
+
+    Expected: the first result is permanent "auth" with no post sent. After the fake login is
+    fixed, the next publish logs in again and succeeds.
+    If it fails: a failed login is cached as if it worked, or it is retried as transient.
+    """
     client = FakeClient(login_error=UnauthorizedError())
     publisher = _publisher(client)
 
@@ -113,6 +139,12 @@ def test_login_failure_is_reported_and_retried_on_the_next_publish():
 
 
 def test_network_error_on_post_is_transient():
+    """Checks that a network failure while sending a post is marked temporary, so the runner
+    retries it.
+
+    Expected: error code "network" with permanent False.
+    If it fails: the runner would not retry a post that failed only because the network dropped.
+    """
     publisher = _publisher(FakeClient(post_error=NetworkError()))
 
     result = publisher.publish("hello")
@@ -122,6 +154,13 @@ def test_network_error_on_post_is_transient():
 
 
 def test_healthcheck_logs_in_with_profile_and_never_prints_the_password():
+    """Checks the --testconn check: it logs in and reads the profile (no post), and the
+    detail lines show the status and account id but never the password (BL-25, CLI-4).
+
+    Expected: ok is True, one login with the profile fetch on, and no detail line contains the
+    password.
+    If it fails: the check posts or skips the profile read, or the password leaks into details.
+    """
     client = FakeClient()
 
     result = _publisher(client).healthcheck()
@@ -134,6 +173,13 @@ def test_healthcheck_logs_in_with_profile_and_never_prints_the_password():
 
 
 def test_failed_healthcheck_names_the_error_without_the_password():
+    """Checks that a failed --testconn explains the failure (status failed, auth) and does not
+    print the password.
+
+    Expected: ok is False, a detail line starts with "status: failed (auth)", and no line
+    contains the password.
+    If it fails: the failure reason is lost, or the password appears in the output.
+    """
     result = _publisher(FakeClient(login_error=UnauthorizedError())).healthcheck()
 
     assert result.ok is False

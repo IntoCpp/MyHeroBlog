@@ -20,6 +20,11 @@ def _entry(entry_id, offset, text="Short text."):
 
 
 def test_valid_chronicle_is_returned_as_a_model():
+    """Checks that a valid chronicle dictionary becomes a Chronicle model with its entries in order.
+
+    Expected: a Chronicle, with entries e-0001 and e-0002.
+    If it fails: validate_chronicle() rejects valid data, or reorders entries.
+    """
     data = _data([_entry("e-0001", "0s"), _entry("e-0002", "12h")])
 
     chronicle = validate_chronicle(data)
@@ -29,6 +34,11 @@ def test_valid_chronicle_is_returned_as_a_model():
 
 
 def test_empty_chronicle_is_refused():
+    """Checks that a chronicle with no entries is refused with the generator's wording.
+
+    Expected: GenerationError "has no entries; a chronicle needs at least one".
+    If it fails: the empty-story check is gone or its message changed.
+    """
     with pytest.raises(GenerationError, match="has no entries; a chronicle needs at least one"):
         validate_chronicle(_data([]))
 
@@ -47,6 +57,14 @@ def test_empty_chronicle_is_refused():
     ids=["first-not-zero", "duplicate-id", "decreasing-offset", "too-long"],
 )
 def test_rule_violations_stop_with_a_named_message(entries, expected):
+    """Checks each chronicle rule the generator must enforce before writing (requirements 7.2).
+
+    Cases: the first post not at 0s, a duplicate id, offsets going backwards, and a post over the
+    300-character limit.
+    Expected: GenerationError starting "generated chronicle is not valid: " and containing the
+    specific reason, so the operator can see which entry broke which rule.
+    If it fails: the rule is no longer enforced, or its message no longer names the cause.
+    """
     with pytest.raises(GenerationError) as excinfo:
         validate_chronicle(_data(entries))
 
@@ -55,6 +73,12 @@ def test_rule_violations_stop_with_a_named_message(entries, expected):
 
 
 def test_schema_problem_is_reported_as_generation_error():
+    """Checks that a schema problem (here an empty story title) is also reported as a
+    GenerationError, not as a raw Pydantic error.
+
+    Expected: GenerationError starting "generated chronicle is not valid".
+    If it fails: the Pydantic error escapes unwrapped, and the pipeline's error handling misses it.
+    """
     data = _data([_entry("e-0001", "0s")])
     data["story"] = {"id": "story-1", "title": "", "character_name": "Della"}
 

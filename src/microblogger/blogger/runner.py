@@ -11,6 +11,7 @@ from datetime import datetime
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.scheduler import due_time, effective_origin, next_entry
 from microblogger.common.clock import utc_now
+from microblogger.common.durations import format_duration
 from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
 from microblogger.common.models import Chronicle
 from microblogger.publishing.base import Publisher, PublishResult
@@ -106,7 +107,7 @@ def run_publish(
                 "published %s at %s; time adjustment is now %s",
                 entry.entry_id,
                 published_at.isoformat(),
-                ledger.time_adjustment,
+                format_duration(ledger.time_adjustment),
             )
             continue
 

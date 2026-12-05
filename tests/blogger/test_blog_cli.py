@@ -29,6 +29,11 @@ def _log(project_dir) -> str:
 
 
 def test_help_lists_every_option(capsys):
+    """Checks that mb-blog --help lists every option and exits 0.
+
+    Expected: each option name appears in the help text.
+    If it fails: an option was renamed or removed in build_parser (blogger/cli.py).
+    """
     with pytest.raises(SystemExit) as excinfo:
         main(["--help"])
 
@@ -39,6 +44,11 @@ def test_help_lists_every_option(capsys):
 
 
 def test_reset_without_yes_exits_two_and_leaves_the_ledger_unchanged(project_dir):
+    """Checks that --reset-ledger without --yes is refused as a usage error.
+
+    Expected: exit code 2 and publication-ledger.yaml is byte-for-byte unchanged.
+    If it fails: the --yes check in main() was removed or moved, so a reset can run unconfirmed.
+    """
     ledger_path = project_dir / "publication-ledger.yaml"
     before = ledger_path.read_bytes()
 
@@ -50,6 +60,11 @@ def test_reset_without_yes_exits_two_and_leaves_the_ledger_unchanged(project_dir
 
 
 def test_yes_without_reset_is_a_usage_error(project_dir):
+    """Checks that --yes on its own (without --reset-ledger) is a usage error.
+
+    Expected: exit code 2.
+    If it fails: the "--yes is only valid with --reset-ledger" check in main() was removed.
+    """
     with pytest.raises(SystemExit) as excinfo:
         main([str(project_dir), "--yes"])
 
@@ -57,6 +72,11 @@ def test_yes_without_reset_is_a_usage_error(project_dir):
 
 
 def test_dry_run_with_reset_is_refused(project_dir):
+    """Checks that --dry-run and --reset-ledger cannot be combined.
+
+    Expected: argparse refuses the combination with exit code 2.
+    If it fails: the mutually exclusive mode group in build_parser() no longer includes both.
+    """
     with pytest.raises(SystemExit) as excinfo:
         main([str(project_dir), "--dry-run", "--reset-ledger", "--yes"])
 
@@ -74,6 +94,11 @@ def no_credentials(monkeypatch):
 
 
 def test_testconn_without_credentials_names_the_variables_and_exits_one(project_dir, no_credentials):
+    """Checks that --testconn with no credentials in the environment fails clearly.
+
+    Expected: exit code 1, and the log names both credential variables (not their values).
+    If it fails: require_credentials() is not run before --testconn, or missing_message() changed.
+    """
     code = main([str(project_dir), "--testconn"])
 
     assert code == 1
@@ -82,6 +107,11 @@ def test_testconn_without_credentials_names_the_variables_and_exits_one(project_
 
 
 def test_testconn_needs_no_chronicle(project_dir, make_publisher):
+    """Checks that --testconn works without chronicle.yaml (it only checks the account).
+
+    Expected: exit code 0 with the chronicle file removed.
+    If it fails: _testconn() now loads the chronicle, which it must not do (CLI-4).
+    """
     (project_dir / "chronicle.yaml").unlink()
 
     code = main([str(project_dir), "--testconn"], publisher=make_publisher())
@@ -90,6 +120,11 @@ def test_testconn_needs_no_chronicle(project_dir, make_publisher):
 
 
 def test_testconn_reports_each_detail_line_and_passes(project_dir, make_publisher):
+    """Checks that a successful --testconn writes each detail line and a pass message to the log.
+
+    Expected: exit code 0; the detail line and "connection check passed" are in blogger.log.
+    If it fails: _testconn() does not log HealthResult.details, or the pass path changed.
+    """
     from microblogger.publishing.base import HealthResult
 
     publisher = make_publisher(health=HealthResult(ok=True, details=["service: https://bsky.social"]))
@@ -103,6 +138,11 @@ def test_testconn_reports_each_detail_line_and_passes(project_dir, make_publishe
 
 
 def test_testconn_failure_exits_one(project_dir, make_publisher):
+    """Checks that a failed connection check makes --testconn exit with an error.
+
+    Expected: exit code 1 and "connection check failed" in blogger.log.
+    If it fails: _testconn() ignores HealthResult.ok.
+    """
     from microblogger.publishing.base import HealthResult
 
     publisher = make_publisher(health=HealthResult(ok=False, details=["status: failed (auth)"]))
@@ -114,6 +154,12 @@ def test_testconn_failure_exits_one(project_dir, make_publisher):
 
 
 def test_testconn_never_prints_the_password(project_dir, make_publisher, monkeypatch, capsys):
+    """Checks that the app password never reaches the log or the console, even in verbose mode.
+
+    The fake publisher deliberately echoes the password. Expected: the secret is masked in
+    blogger.log and absent from stdout.
+    If it fails: setup_logging() was not given the secret values, or RedactingFilter changed.
+    """
     from microblogger.publishing.base import HealthResult
 
     secret = "abcd-efgh-ijkl-mnop"
@@ -127,6 +173,12 @@ def test_testconn_never_prints_the_password(project_dir, make_publisher, monkeyp
 
 
 def test_sample_project_defaults_to_dry_run_and_writes_no_ledger_changes(project_dir):
+    """Checks that the sample project (dry_run: true) lists all entries and changes nothing.
+
+    Expected: exit code 0, a "DRY RUN would publish" line for each of e-0001 to e-0003, and the
+    ledger file is byte-for-byte unchanged.
+    If it fails: project.yaml's dry_run is not honoured by _publish(), or a dry run writes.
+    """
     ledger_path = project_dir / "publication-ledger.yaml"
     before = ledger_path.read_bytes()
 
@@ -140,6 +192,11 @@ def test_sample_project_defaults_to_dry_run_and_writes_no_ledger_changes(project
 
 
 def test_dry_run_does_not_create_a_missing_ledger(project_dir):
+    """Checks that a dry run does not create publication-ledger.yaml when it is absent.
+
+    Expected: exit code 0 and the ledger file still does not exist afterwards.
+    If it fails: _publish() uses LedgerFile.load_or_create on the dry-run path.
+    """
     (project_dir / "publication-ledger.yaml").unlink()
 
     assert main([str(project_dir), "--dry-run"]) == 0
@@ -148,12 +205,22 @@ def test_dry_run_does_not_create_a_missing_ledger(project_dir):
 
 
 def test_dry_run_does_not_need_an_origin(project_dir):
+    """Checks that a dry run works without publishing.origin in project.yaml.
+
+    Expected: exit code 0.
+    If it fails: require_origin() runs before the dry-run branch in _publish().
+    """
     _set_project(project_dir, dry_run=True, origin="")
 
     assert main([str(project_dir), "--dry-run"]) == 0
 
 
 def test_publish_run_needs_an_origin(project_dir, make_publisher):
+    """Checks that a real publish run refuses to start without publishing.origin.
+
+    Expected: exit code 1 and the log says "publishing.origin is required".
+    If it fails: require_origin() is skipped on the publish path, so posts would have no start time.
+    """
     _set_project(project_dir, dry_run=False, origin="")
 
     code = main([str(project_dir)], publisher=make_publisher())
@@ -163,6 +230,12 @@ def test_publish_run_needs_an_origin(project_dir, make_publisher):
 
 
 def test_publish_run_without_credentials_stops_before_touching_the_ledger(project_dir, no_credentials):
+    """Checks that a publish run with no credentials stops before any ledger work.
+
+    Expected: exit code 1, both credential variable names are logged, and no ledger file is created.
+    If it fails: the publisher is built after LedgerFile.load_or_create, or the order of checks
+    in _publish() changed.
+    """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
     (project_dir / "publication-ledger.yaml").unlink()
 
@@ -175,6 +248,12 @@ def test_publish_run_without_credentials_stops_before_touching_the_ledger(projec
 
 
 def test_publish_run_with_a_publisher_posts_only_what_is_due(project_dir, make_publisher):
+    """Checks an end-to-end publish run against a fake platform, with origin set in the past.
+
+    Expected: exit 0, exactly one post (e-0001 is due; e-0002 at +12h is not), and the ledger
+    records e-0001 as published and has no entry for e-0002.
+    If it fails: the due-time check in run_publish() or the ledger save is wrong.
+    """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
     publisher = make_publisher()
 
@@ -189,6 +268,11 @@ def test_publish_run_with_a_publisher_posts_only_what_is_due(project_dir, make_p
 
 @pytest.mark.parametrize("flags, expect_debug", [([], False), (["-v"], True)], ids=["quiet", "verbose"])
 def test_verbose_flag_controls_debug_lines(project_dir, make_publisher, flags, expect_debug):
+    """Checks that the debug line about entry due times appears only with -v.
+
+    Expected: the line "entry e-0001: due" is in blogger.log with -v and absent without it.
+    If it fails: log_verbose() is no longer gated by the verbose flag in setup_logging().
+    """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
 
     main([str(project_dir), *flags], publisher=make_publisher())
@@ -197,6 +281,12 @@ def test_verbose_flag_controls_debug_lines(project_dir, make_publisher, flags, e
 
 
 def test_reset_restores_the_ledger_and_leaves_the_chronicle_unchanged(project_dir, make_publisher):
+    """Checks that --reset-ledger --yes clears publication outcomes but keeps the chronicle.
+
+    Setup: one entry is published first. Expected: exit 0, chronicle.yaml byte-for-byte unchanged,
+    e-0001 is back to unpublished, and time_adjustment is 0s.
+    If it fails: _reset() changes the chronicle, or LedgerFile.reset() does not clear everything.
+    """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
     main([str(project_dir)], publisher=make_publisher())
     chronicle_path = project_dir / "chronicle.yaml"
@@ -212,6 +302,12 @@ def test_reset_restores_the_ledger_and_leaves_the_chronicle_unchanged(project_di
 
 
 def test_story_mismatch_stops_the_run(project_dir):
+    """Checks that a ledger belonging to another story stops the run before anything is done.
+
+    Setup: the ledger's story_id is changed to "other-story". Expected: exit 1 and the log says
+    the ledger "belongs to story 'other-story'".
+    If it fails: LedgerFile.load() is not checking the story id (BL-3).
+    """
     ledger_path = project_dir / "publication-ledger.yaml"
     ledger_path.write_text(
         ledger_path.read_text(encoding="utf-8").replace("gift-of-the-magi-della", "other-story"),
@@ -225,6 +321,11 @@ def test_story_mismatch_stops_the_run(project_dir):
 
 
 def test_missing_chronicle_is_reported(project_dir):
+    """Checks that a dry run with no chronicle.yaml reports the missing file.
+
+    Expected: exit 1 and the log says "required file not found".
+    If it fails: load_yaml() no longer raises FileMissingError for an absent file (ERR-2).
+    """
     (project_dir / "chronicle.yaml").unlink()
 
     code = main([str(project_dir), "--dry-run"])
@@ -234,7 +335,13 @@ def test_missing_chronicle_is_reported(project_dir):
 
 
 def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir, make_runner):
-    """Cross-check between phases: the generator's output is valid input for the Blogger."""
+    """Cross-check between the two utilities: a chronicle made by mb-generate must be accepted
+    by mb-blog --dry-run.
+
+    Expected: exit 0 and one "DRY RUN would publish" line per entry the generator wrote.
+    If it fails: the generator's output no longer matches what the Blogger's Chronicle model
+    accepts. Compare models.Chronicle with generator/chronicle_builder.py.
+    """
     run_generator(project_dir, make_runner())
     chronicle = load_yaml(project_dir / "chronicle.yaml", Chronicle)
 
@@ -247,4 +354,9 @@ def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir,
 
 
 def test_parser_names_the_program():
+    """Checks that the Blogger's argument parser identifies itself as mb-blog.
+
+    Expected: prog is "mb-blog" (it appears in usage and help messages).
+    If it fails: build_parser() was given a different prog name.
+    """
     assert build_parser().prog == "mb-blog"
