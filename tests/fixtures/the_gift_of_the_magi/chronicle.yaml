@@ -1,0 +1,29 @@
+# Hand-written sample chronicle for tests and operator review.
+# Generation will overwrite this file. Offsets are relative to publishing.origin.
+schema_version: 1
+story:
+  id: "gift-of-the-magi-della"
+  title: "The Gift of the Magi"
+  character_name: "Della"
+generated_at: "2026-12-02T18:00:00Z"
+content:
+  language: "en"
+  max_post_length: 300
+generator:
+  notes: "Sample entries for the test project; not produced by a live generator run."
+entries:
+  - entry_id: "e-0001"
+    publish_after: "0s"                 # time zero; first post
+    text: "One dollar and eighty-seven cents. Tomorrow is Christmas, and I still have nothing worthy of Jim."
+    in_story_time: "Christmas Eve, afternoon"
+    notes: null
+  - entry_id: "e-0002"
+    publish_after: "12h"
+    text: "Madame Sofronie counted my hair like grocery. Twenty dollars. I did not let myself think until I was back on the stair."
+    in_story_time: "Christmas Eve, after the sale"
+    notes: null
+  - entry_id: "e-0003"
+    publish_after: "24h"
+    text: "Jim's watch will have a chain at last. I can hardly keep my hands from my shortened hair until he comes through the door."
+    in_story_time: "Christmas Eve, waiting"
+    notes: null

@@ -2,4 +2,4 @@
 
 ## Reading large documents
 
-- Never read `design.md` whole. Search it with Grep, or read only the line ranges you need with Read (offset and limit).
+- Never read `README.md` whole. Search it with Grep, or read only the line ranges you need with Read (offset and limit). Its Design section is `## 8. Design`.

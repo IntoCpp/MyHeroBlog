@@ -1,6 +1,6 @@
 # Work plan: Micro Blogger, Phase 1
 
-**Status:** Revision 2, after operator review. No development work has started.
+**Status:** Initial development (Phases 0 to 5) is closed at the cut described in section 12. Work after the cut (adjustments and new features) is tracked in section 12 only. Revision 3 of the plan.
 **Inputs:** `requirements.md` (revision 3), `design.md` (revision 2), `README.md` §2 (development approach), `.claude/rules/project-documentation.md`, `bluesky_how.md`.
 
 ---
@@ -31,7 +31,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 3. Phase 0: Environment
+## 3. Phase 0: Environment — DONE
 
 **Goal:** a working Python project that installs with uv, runs pytest, and starts both utilities. The OpenAI key is requested here.
 
@@ -71,7 +71,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 4. Phase 1: Shared foundation
+## 4. Phase 1: Shared foundation — DONE
 
 **Goal:** everything both utilities need, with no generation, publishing, or AI logic.
 
@@ -108,7 +108,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 5. Phase 2: Story Generator without AI
+## 5. Phase 2: Story Generator without AI — DONE
 
 **Goal:** the whole generator pipeline, using a fake stage runner, so the cache, validation, and chronicle behaviour are proven before any AI call exists.
 
@@ -143,11 +143,21 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 **Review gate (before Phase 3):** the operator reviews what this phase changed in the output contract, the cache, and the logs. If the chronicle or design needs to change, the change is made here, before the Blogger is built.
 
+**Review gate decisions (operator, recorded after the Phase 2 review):**
+
+- Empty chronicle: not valid. `Chronicle` requires at least one entry, so the generator and the Blogger both refuse it. A test that needs an empty chronicle builds one directly from the model.
+- Cache failure messages: each one starts with "This is a blocker", then names the file to delete and the stage to run again.
+- `allowed_hours` and `max_posts_per_calendar_day`: not checked by the generator. They are passed to the AI in the prompt only, and the operator expects the AI to follow them. No code check.
+- Plan and chronicle consistency (stage 2 plan against stage 3 entries): no check. Not needed.
+- Stage 1 chunking: still open, to be decided in Phase 5 with the real prompts.
+- Open to test later: the **threshold** for the stage 1 chunk size (or whatever limit is chosen). No value is fixed yet. Choose it after the first real runs in Phase 5, by comparing output quality and cost on a few sample sizes.
+- Not verified by the operator: requirements and design text matching the code. This was accepted as a known gap, not checked.
+
 **Report:** the suggested commit message for this phase.
 
 ---
 
-## 6. Phase 3: Blogger core with a fake publisher
+## 6. Phase 3: Blogger core with a fake publisher — DONE
 
 **Goal:** the complete publish logic (scheduling, ledger, time adjustment, retry, dry run, reset) tested without any platform.
 
@@ -198,7 +208,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 7. Phase 4: Bluesky adapter and connectivity
+## 7. Phase 4: Bluesky adapter and connectivity — DONE
 
 **Goal:** the real Bluesky adapter behind the publisher interface, with `--testconn` working for real. Automated tests still use fakes.
 
@@ -239,9 +249,18 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 
 ---
 
-## 8. Phase 5: Real AI stages and hand-over
+## 8. Phase 5: Real AI stages and hand-over — CLOSED (manual acceptance partly done by the operator)
 
 **Goal:** the real Story Generator, prompt files, model and settings logging, and the end-to-end manual runs. Then the documentation hand-over.
+
+**Status**
+
+- Steps 1 to 4, the documentation hand-over, and the prompt review by the operator are done.
+- A clean-up pass was done after Phase 5 (report: `code-cleanup-report.md`). It fixed a bug: the AI stages did not receive the schedule and writing style. The cache files made before the fix must be deleted before the manual runs.
+- Every test has a docstring stating what it checks and what to look at when it fails (`tests/readme.md`).
+- The first real publish run is done: the operator posted entry e-0001 to the Bluesky test account. The first attempt failed with "must be logged in"; that fix is item A1 in section 12.
+- The other manual acceptance runs below are still for the operator to record.
+- A real-life test script exists for the publishing run: `scripts/publish_until_done.py` (usage in the README User Manual).
 
 **Development model:** `gpt-4o` is the only model used for development and testing. Other models in the requirements are not tested in this plan.
 
@@ -265,6 +284,7 @@ Phase 2 (Generator) comes before Phase 3 (Blogger) on purpose. Generator work ma
 - Run `mb-generate` on `test_data/the three musketeers/` (EPUB). Expect a chronicle.
 - Edit one entry by hand, run `mb-blog --dry-run`, and see the edit (acceptance 2).
 - Optional, with a Bluesky test account: publish one entry with a short origin, check the post, then `--reset-ledger --yes` (acceptance 3, 6).
+- Real-life publish test, with a test account and `dry_run: false`: `uv run python scripts/publish_until_done.py <project>` runs until every entry is posted. Use a short origin or a short interval, and check each post on the service.
 
 **Documentation hand-over** (per the `project-documentation` rule and README §8)
 
@@ -314,3 +334,37 @@ Each phase is started with an explicit request, for example: "execute phase 2 of
 1. Works directly from this plan, or sets up the hand-off with `/next-task <phase name>`.
 2. Implements, writes the tests, updates the readmes, specs, and the README User Manual and Developer sections, and runs `uv run pytest`.
 3. Reports the test result, the exit criteria status, any deviations from the design, and the suggested commit message. It does not start the next phase.
+
+The phases above are closed. Their steps are kept as the record of how the code was built. Work after the cut follows section 12 instead.
+
+---
+
+## 12. Adjustments and new features (after the cut)
+
+**The cut.** Initial development is Phases 0 to 5. Its last commit is `5a4b11b` ("Code cleanup, schedule fix, and test documentation"), pushed to `origin/dev`. The next push is the clean cut: it contains the Phase 5 hand-over as it stood and the adjustments below, and nothing after them is mixed into it. Tag the cut commit (for example `initial-development-complete`) if you want a named point to return to. The tag is not created yet.
+
+**Rules for this section**
+
+- Items are numbered `A1`, `A2`, and so on. They are not phases and do not change the phase tables.
+- Each item has a status: `open`, `in progress`, or `done`.
+- Each item follows the same rules as a phase: tests with the change, readmes updated in the same change, a suggested commit message, and no commit without a request.
+- Each file keeps the line endings it already has. After a scripted edit, check `git diff --stat` for whole-file changes.
+
+**Items**
+
+| ID | Item | Status | Tests | Notes |
+| --- | --- | --- | --- | --- |
+| A1 | First post fails with "must be logged in": the login skipped the profile fetch, so the account DID was missing | done | `tests/publishing/test_bluesky.py` | Found in the first real run. The fake client now enforces the same rule as the SDK. |
+| A2 | `verbose` setting in `project.yaml` (default `false`); when `true`, `mb-blog` logs debug lines as if `-v` were given | done | `tests/blogger/test_blog_cli.py` | Read by `mb-blog` only. The operator script does not use it. |
+| A3 | `--delete-posts --yes`: deletes the post of each ledger entry, records `deleted_at` after each deletion, stops at the first rate-limit error (exit 1) | done | `tests/blogger/test_blog_cli.py`, `tests/publishing/test_bluesky.py` | Each deletion counts as a third of a post. The operator reruns the command the next day. Refused for `dry_run: true`. |
+| A4 | `--reset-ledger --yes` refused (exit 1) while any post is still on the platform | done | `tests/blogger/test_blog_cli.py` | Stops a reset from forgetting post IDs, which would lead to reposting. |
+| A5 | HTTP 429 is classed as a transient `rate_limited` error | done | `tests/publishing/test_bluesky.py` | |
+| A6 | `scripts/publish_until_done.py` is a small helper only: it runs `mb-blog` until every entry is posted and has no settings of its own | done | none (scripts are not tested by design) | Not yet committed; added with the next push. |
+| A7 | Run files are ignored by git: `test_data/**/publication-ledger.yaml` and `test_data/**/cache-*.yaml` (logs were already ignored) | done | none | Only untracked files are affected. See the known gaps below. |
+| A8 | Long source files, for example the about 600-page EPUB in `test_data/the three musketeers/` | open | to be set by the task | Being planned in `next-task.md`. No implementation yet. |
+
+**Known gaps (not yet items)**
+
+- If an operator deletes a post by hand on Bluesky, the delete run stops at that entry. The operator then fixes the ledger by hand.
+- `publication-ledger.yaml` and the `test_data` cache files were committed before A7. Their ignore rule does not stop them being tracked. To untrack them, run `git rm --cached` on each file in a separate, deliberate change.
+- `test_data/the_gift_of_the_magi/chronicle.yaml` is generated by `mb-generate`, but it is story content and stays tracked.

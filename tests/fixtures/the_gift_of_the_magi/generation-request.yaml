@@ -1,0 +1,34 @@
+schema_version: 1
+story:
+  id: "gift-of-the-magi-della"   # stable slug; used in chronicle metadata
+  title: "The Gift of the Magi"
+  description: "Della's Christmas Eve in the $8 flat."
+source:
+  document_path: "./TheGiftOfTheMagi.txt"  # required; dedicated file in the project folder
+character:
+  name: "Della"
+  identity: "Della Dillingham Young; young wife in a poor New York flat, Christmas Eve."
+  perspective: "first_person"
+schedule:
+  # Offsets in the chronicle, not wall-clock dates. Time zero = first post.
+  # allowed_hours is used only by the Generator when choosing offsets.
+  timezone: "UTC"
+  frequency: "12h"                      # duration between slots, e.g. 12h, 1d
+  max_posts_per_calendar_day: 3         # optional cap per calendar day of the offset timeline
+  allowed_hours: [8, 12, 18]            # optional; hours in timezone; generation only
+content:
+  language: "en"
+  writing_style: "Warm, impulsive, intimate; period flavor of O. Henry without pastiche overload."
+  guidelines:
+    - "Do not spoil events beyond the current in-story moment."
+    - "Do not invent facts absent from the source document."
+  max_post_length: 300
+generation:
+  # One model per stage. Omitted keys default to gpt-4o.
+  models:
+    chapter_analysis: "gpt-4o"          # recommended for heavier analysis: gpt-6.2-sol
+    story_planning: "gpt-4o"            # recommended for heavier analysis: gpt-6.2-astra
+    blog_generation: "gpt-4o"           # recommended for heavier analysis: gpt-6.2-sol
+  # If true, the agent may use the internet. That can mix in facts that are
+  # not in the source document. Prefer false unless you intend that.
+  allow_research: false

@@ -1,11 +1,64 @@
-"""Command-line entry point for the Story Generator (mb-generate).
+"""Command-line entry point for the Story Generator (mb-generate). Design §5.1.
 
-Phase 0 stub: prints the package version and exits 0. Argument parsing is added in Phase 2.
+Usage: mb-generate PROJECT_DIR [-v]
+Exit codes: 0 success; 1 a stated error (details in the console and generator.log); 2 bad arguments.
 """
 
-from microblogger import __version__
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+
+from microblogger.common.env import load_dotenv_file, secret_values
+from microblogger.common.errors import MicroBloggerError
+from microblogger.common.files import resolve_project_paths
+from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
+from microblogger.generator.agent_runner import OpenAIStageRunner, StageRunner
+from microblogger.generator.pipeline import run_generator
 
 
-def main() -> int:
-    print(f"mb-generate {__version__} (stub: not yet implemented)")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mb-generate",
+        description=(
+            "Generate a story chronicle for one project folder. Reads generation-request.yaml "
+            "and the source document, runs the three AI stages (stages with a cache file are "
+            "reused), and writes chronicle.yaml."
+        ),
+    )
+    parser.add_argument("project_dir", help="project folder that contains generation-request.yaml")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="also show debug details in the console and in generator.log",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, runner: StageRunner | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    load_dotenv_file()
+
+    try:
+        paths = resolve_project_paths(args.project_dir)
+    except MicroBloggerError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return exc.exit_code
+
+    setup_logging(paths.root, "generator.log", verbose=args.verbose, secrets=secret_values())
+    log_run_start("mb-generate", "generate chronicle", paths.root)
+    logger = logging.getLogger(LOGGER_NAME)
+    try:
+        run_generator(paths.root, runner or OpenAIStageRunner())
+    except MicroBloggerError as exc:
+        logger.error("%s", exc)
+        return exc.exit_code
+    except Exception:
+        logger.exception("unexpected error in the Story Generator")
+        return 1
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

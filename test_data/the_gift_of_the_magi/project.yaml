@@ -1,11 +1,12 @@
 schema_version: 1
 platform: bluesky
 account:
-  handle_env: "BLUESKY_HANDLE"          # set in the environment; do not put secrets in this file
-  app_password_env: "BLUESKY_APP_PASSWORD"
+  handle_env: BLUESKY_HANDLE_FOR_TES_A          # set in the environment; do not put secrets in this file
+  app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_A
   service_url: "https://bsky.social"    # optional override
 publishing:
   # Wall-clock time zero. Entry due time = origin + publish_after.
-  origin: "2026-12-10T08:00:00Z"
+  origin: "2026-12-07T18:10:00Z"
   max_lateness: "48h"                   # optional; null = publish all overdue
-  dry_run: true                         # sample project defaults to dry-run; no live posts
+  dry_run: false                        # sample project defaults to dry-run; no live posts
+verbose: true                          # true: mb-blog writes debug lines, as with -v

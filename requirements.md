@@ -174,7 +174,7 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 | SG-9 | Cover the source narrative at the requested **frequency** (and `max_posts_per_calendar_day` / `allowed_hours` when set) as closely as practical. `allowed_hours` applies **only during generation**, as a hint for choosing offsets (human posting hours). The Blogger does not shift due times to those hours. There is no separate “maximum total posts” quota. If the source cannot support a post at the next scheduled slot without inventing events, skip that slot, generate fewer posts, and record the shortfall in chronicle metadata. |
 | SG-10 | Write a Story Chronicle file that conforms to the schema in section 7.2. |
 | SG-11 | Be idempotent at the file level: a successful run overwrites the chronicle at the standard path; it does not append to an existing chronicle. |
-| SG-12 | Log progress (stage, errors, cache hit or miss) to the console and to `generator.log` in the project folder. Do not log API keys or secrets. |
+| SG-12 | Log progress (stage, errors, cache hit or miss, and for each AI call the model and the settings used) to the console and to `generator.log` in the project folder. Do not log API keys or secrets. |
 | SG-25 | After a successful AI call for a stage, write the returned analysis to that stage’s cache file (section 7.5). Do not leave a partial cache file on failure. |
 | SG-26 | If a stage’s cache file exists, skip the AI call for that stage and load the file. If the cache file exists but is invalid, fail with a clear error (the operator may delete it and re-run). |
 
@@ -435,12 +435,14 @@ schema_version: 1
 stage: chapter_analysis          # chapter_analysis | story_planning | blog_generation
 model: "gpt-4o"                  # model actually used when the cache was written
 generated_at: "2026-12-02T21:00:00Z"
+parameters: {}                   # model settings used for the AI call (for example temperature, max output tokens, tools)
 payload: {}                      # stage-specific analysis; must be enough to continue the pipeline
 ```
 
 Rules:
 
 - Standard names: `cache-chapter-analysis.yaml`, `cache-story-planning.yaml`, `cache-blog-generation.yaml`.
+- `parameters` records every setting passed to the AI call, so a cached result can be compared with a new run.
 - Existence of a valid file means skip that stage’s AI call.
 - The Blogger must ignore cache files.
 - Deleting a cache file is the Phase 1 way to regenerate that stage. A later `--refresh-cache` flag is not required.
@@ -452,7 +454,7 @@ Rules:
 | ID | Requirement |
 | --- | --- |
 | NFR-1 | Language: Python. Version to be chosen in design; prefer a currently maintained 3.x release. |
-| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser, a schema validation library (pydantic), an EPUB reader (`ebooklib`), pytest, and the Python standard library. Do not add a web framework, database, or message queue in Phase 1. |
+| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser, a schema validation library (pydantic), an EPUB reader (`ebooklib`), a `.env` loader (`python-dotenv`), pytest, and the Python standard library. Do not add a web framework, database, or message queue in Phase 1. |
 | NFR-3 | Both utilities must run locally on the operator’s machine (Windows is a supported environment). |
 | NFR-4 | A single Blogger run should finish in seconds to a few minutes for a typical day’s posts, excluding network retries. |
 | NFR-5 | Story Generator runtime may be long (minutes) because it uses an AI agent; it must still fail with a readable error rather than hang without output. |
