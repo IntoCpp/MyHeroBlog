@@ -78,6 +78,16 @@ class LedgerFile:
             error_permanent=permanent,
         )
 
+    def mark_deleted(self, entry_id: str, deleted_at: datetime) -> None:
+        """Record that --delete-posts removed this entry's post. The entry stays published."""
+        self.ledger.entries[entry_id] = self.get(entry_id).model_copy(
+            update={"deleted_at": deleted_at}
+        )
+
+    def undeleted_post_ids(self) -> list[str]:
+        """Entries that still have a post on the platform, in ledger order."""
+        return [entry_id for entry_id in self.ledger.entries if needs_deletion(self.get(entry_id))]
+
     def add_time_adjustment(self, lateness: timedelta) -> None:
         """Add the lateness of one late publish (BL-30). Negative lateness means a clock problem."""
         if lateness < timedelta(0):
@@ -92,6 +102,11 @@ class LedgerFile:
 
     def save(self) -> None:
         save_yaml_atomic(self.path, self.ledger)
+
+
+def needs_deletion(entry: LedgerEntry) -> bool:
+    """True when the entry has a post that --delete-posts has not removed yet."""
+    return entry.platform_post_id is not None and entry.deleted_at is None
 
 
 def _check_story(ledger: Ledger, story_id: str, path: Path) -> None:

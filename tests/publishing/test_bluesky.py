@@ -31,14 +31,26 @@ class FakeClient:
         self.profile = profile or SimpleNamespace(handle=HANDLE, did="did:plc:test")
         self.logins: list[tuple] = []
         self.posts: list[str] = []
+        self.deleted: list[str] = []
+        self.delete_error = None
 
     def login(self, login, password, fetch_bsky_profile=True):
         self.logins.append((login, password, fetch_bsky_profile))
         if self.login_error:
             raise self.login_error
-        return self.profile
+        # As in the atproto SDK: the account DID used for posting comes from the profile fetch.
+        self.me = self.profile if fetch_bsky_profile else None
+        return self.me
+
+    def delete_post(self, uri):
+        self.deleted.append(uri)
+        if self.delete_error:
+            raise self.delete_error
+        return True
 
     def send_post(self, text):
+        if self.me is None:
+            raise LoginRequiredError()
         self.posts.append(text)
         if self.post_error:
             raise self.post_error
@@ -56,6 +68,7 @@ def _publisher(client: FakeClient) -> BlueskyPublisher:
         (InvokeTimeoutError(), "network", False),
         (httpx.ConnectError("refused"), "network", False),
         (RateLimitExceededError(), "rate_limited", False),
+        (RequestException(_response(429)), "rate_limited", False),
         (RequestException(_response(503)), "server", False),
         (UnauthorizedError(), "auth", True),
         (LoginRequiredError(), "auth", True),
@@ -64,7 +77,7 @@ def _publisher(client: FakeClient) -> BlueskyPublisher:
         (ValueError("something new"), "unexpected", True),
     ],
     ids=[
-        "network", "timeout", "transport", "rate-limit", "server-5xx",
+        "network", "timeout", "transport", "rate-limit", "http-429", "server-5xx",
         "unauthorized", "login-required", "bad-request", "other-4xx", "unknown",
     ],
 )
@@ -113,7 +126,7 @@ def test_successful_post_returns_the_uri_and_logs_in_once():
     assert first.post_id == "at://did:plc:test/app.bsky.feed.post/1"
     assert client.posts == ["one", "two"]
     assert len(client.logins) == 1
-    assert client.logins[0] == (HANDLE, PASSWORD, False)
+    assert client.logins[0] == (HANDLE, PASSWORD, True)
 
 
 def test_login_failure_is_reported_and_retried_on_the_next_publish():
@@ -185,3 +198,36 @@ def test_failed_healthcheck_names_the_error_without_the_password():
     assert result.ok is False
     assert any(line.startswith("status: failed (auth)") for line in result.details)
     assert all(PASSWORD not in line for line in result.details)
+
+
+DELETE_URI = "at://did:plc:test/app.bsky.feed.post/1"
+
+
+def test_delete_post_removes_the_post_after_a_profile_login():
+    """Checks that delete_post deletes the given post and logs in with the profile fetched.
+
+    Expected: ok is True, the client received the AT URI, and the login fetched the profile.
+    If it fails: delete_post does not reach the client, or the login skips the profile fetch
+    that delete_post needs for the account DID.
+    """
+    client = FakeClient()
+    result = _publisher(client).delete_post(DELETE_URI)
+
+    assert result.ok is True
+    assert client.deleted == [DELETE_URI]
+    assert client.logins == [(HANDLE, PASSWORD, True)]
+
+
+def test_delete_rate_limit_is_transient_so_the_run_can_stop_and_resume():
+    """Checks that a rate limit on delete is reported as rate_limited and is not permanent.
+
+    Expected: error_code "rate_limited", permanent False.
+    If it fails: the run would treat the limit as a permanent error, or report it wrongly.
+    """
+    client = FakeClient()
+    client.delete_error = RateLimitExceededError()
+    result = _publisher(client).delete_post(DELETE_URI)
+
+    assert result.ok is False
+    assert result.error_code == "rate_limited"
+    assert result.permanent is False

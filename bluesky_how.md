@@ -91,6 +91,7 @@ account:
 publishing:
   origin: "2026-12-10T08:00:00Z"        # required to publish; not required for a dry run
   dry_run: false                        # true: show the posts, publish nothing
+verbose: false                          # true: mb-blog writes debug lines, as with -v
 ```
 
 What each entry means:
@@ -103,6 +104,7 @@ What each entry means:
 | `account.service_url` | no | The Bluesky service. Leave it out to use `https://bsky.social`. |
 | `publishing.origin` | for a publish run | The exact UTC time of the first post. Format: `YYYY-MM-DDTHH:MM:SSZ`. Not needed for a dry run. |
 | `publishing.dry_run` | no | `true` shows the posts without publishing them. Same as `--dry-run`. |
+| `verbose` | no | `true` makes `mb-blog` write debug lines to the console and `blogger.log`, as if `-v` were given. Default `false`. |
 
 The project never writes these values back to the file.
 

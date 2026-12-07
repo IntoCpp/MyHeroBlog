@@ -260,6 +260,8 @@ class ProjectConfig(_Contract):
     platform: str
     account: AccountConfig
     publishing: PublishingConfig = Field(default_factory=PublishingConfig)
+    # True makes mb-blog write debug lines, as if -v were given (blogger/cli.py).
+    verbose: bool = False
 
     @field_validator("platform")
     @classmethod
@@ -282,6 +284,9 @@ class LedgerEntry(BaseModel):
     published_at: AwareDatetime | None = None
     platform: str | None = None
     platform_post_id: str | None = None
+    # Set when --delete-posts removed the post from the platform. The entry stays "published",
+    # so a publish run never posts it again.
+    deleted_at: AwareDatetime | None = None
     attempts: int = Field(default=0, ge=0)
     last_error: str | None = None
     # True when the last failure was permanent. A later run then stops at this entry until the

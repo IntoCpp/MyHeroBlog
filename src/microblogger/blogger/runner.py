@@ -118,6 +118,54 @@ def run_publish(
         return EXIT_FAILED
 
 
+def run_delete(
+    ledger: LedgerFile,
+    publisher: Publisher,
+    now: Callable[[], datetime] = utc_now,
+) -> int:
+    """Delete the post of every published entry that still has one, in ledger order.
+
+    Each deletion is saved at once, so a stopped run can continue later. The service counts a
+    deletion as a third of a post toward its rate limit. On a rate-limit error the run stops and
+    the operator is asked to run it again the next day (EXIT_FAILED). Other errors also stop it.
+    """
+    pending = ledger.undeleted_post_ids()
+    if not pending:
+        log.info("no posts to delete")
+        return EXIT_OK
+
+    deleted = 0
+    for entry_id in pending:
+        post_id = ledger.get(entry_id).platform_post_id
+        result = publisher.delete_post(post_id)
+        if result.ok:
+            ledger.mark_deleted(entry_id, now())
+            ledger.save()
+            deleted += 1
+            log.info("deleted the post of %s (%s)", entry_id, post_id)
+            continue
+
+        if result.error_code == "rate_limited":
+            log.error(
+                "the service rate limit was reached after %d deletions in this run. The "
+                "deletions so far are recorded. Run mb-blog --delete-posts --yes again "
+                "tomorrow to continue.",
+                deleted,
+            )
+        else:
+            log.error(
+                "could not delete the post of %s (%s: %s); the run stops here. Deletions so far "
+                "are recorded.",
+                entry_id,
+                result.error_code,
+                result.error_message,
+            )
+        return EXIT_FAILED
+
+    log.info("all posts are deleted (%d in this run)", deleted)
+    return EXIT_OK
+
+
 def run_dry(chronicle: Chronicle, publisher: DryRunPublisher) -> int:
     """List every entry in order without waiting, publishing, or writing anything (BL-31)."""
     for entry in chronicle.entries:

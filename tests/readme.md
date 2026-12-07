@@ -50,6 +50,8 @@ Required test coverage (T-6) mapped to modules:
 | `--testconn` without a chronicle | `tests/blogger/test_blog_cli.py` |
 | `--reset-ledger --yes` resets all states and `time_adjustment` | `tests/blogger/test_ledger.py`, `test_blog_cli.py` |
 | Refuse reset without `--yes` (exit 2, ledger unchanged) | `tests/blogger/test_blog_cli.py` |
+| `--delete-posts --yes`: records each deletion, stops at a rate limit, resumes, refused in a dry-run project; reset refused while posts remain; deleted posts are not reposted | `tests/blogger/test_blog_cli.py` |
+| Bluesky delete and HTTP 429 as a transient rate limit | `tests/publishing/test_bluesky.py` |
 | Ledger duplicate skip (`published` not re-posted) | `tests/blogger/test_runner.py` |
 | Catch-up and time adjustment (BL-30): spacing kept, no burst in one run | `tests/blogger/test_scheduler.py`, `test_runner.py` |
 | Early exit when nothing due (exit 0, no post) | `tests/blogger/test_runner.py` |

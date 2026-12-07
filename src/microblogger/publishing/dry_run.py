@@ -22,5 +22,9 @@ class DryRunPublisher:
         log.info("DRY RUN would publish: %s", text)
         return PublishResult(ok=True)
 
+    def delete_post(self, post_id: str) -> PublishResult:
+        log.info("DRY RUN would delete post: %s", post_id)
+        return PublishResult(ok=True, post_id=post_id)
+
     def healthcheck(self) -> HealthResult:
         return HealthResult(ok=True, details=["dry run: no connection is made"])

@@ -197,9 +197,12 @@ class FakePublisher:
         self,
         results: list[PublishResult] | None = None,
         health: HealthResult | None = None,
+        delete_results: list[PublishResult] | None = None,
     ) -> None:
         self.results = list(results or [])
+        self.delete_results = list(delete_results or [])
         self.published: list[str] = []
+        self.deleted: list[str] = []
         self.health = health or HealthResult(ok=True, details=["fake publisher"])
 
     def publish(self, text: str) -> PublishResult:
@@ -207,6 +210,12 @@ class FakePublisher:
         if self.results:
             return self.results.pop(0)
         return PublishResult(ok=True, post_id=f"post-{len(self.published)}")
+
+    def delete_post(self, post_id: str) -> PublishResult:
+        self.deleted.append(post_id)
+        if self.delete_results:
+            return self.delete_results.pop(0)
+        return PublishResult(ok=True, post_id=post_id)
 
     def healthcheck(self) -> HealthResult:
         return self.health

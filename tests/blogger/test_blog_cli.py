@@ -1,10 +1,13 @@
+from datetime import datetime, timezone
+
 import pytest
 
 from microblogger.blogger.cli import build_parser, main
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.common.files import load_yaml
-from microblogger.common.models import Chronicle, Ledger
+from microblogger.common.models import Chronicle, Ledger, LedgerEntry
 from microblogger.generator.pipeline import run_generator
+from microblogger.publishing.base import PublishResult
 
 ORIGIN_PAST = "2020-01-01T00:00:00Z"
 
@@ -280,6 +283,31 @@ def test_verbose_flag_controls_debug_lines(project_dir, make_publisher, flags, e
     assert ("entry e-0001: due" in _log(project_dir)) is expect_debug
 
 
+@pytest.mark.parametrize("project_verbose, flags, expect_debug", [
+    ("false", [], False),
+    ("true", [], True),
+    ("false", ["-v"], True),
+], ids=["default-quiet", "project-verbose", "flag-verbose"])
+def test_project_verbose_setting_enables_debug_lines(
+    project_dir, make_publisher, project_verbose, flags, expect_debug
+):
+    """Checks that verbose: true in project.yaml gives the same debug lines as -v.
+
+    Expected: the line "entry e-0001: due" is in blogger.log when verbose is true in project.yaml or
+    -v is given, and absent otherwise.
+    If it fails: _project_verbose() in blogger/cli.py is not read, or ProjectConfig lost the field.
+    """
+    _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
+    path = project_dir / "project.yaml"
+    path.write_text(
+        path.read_text(encoding="utf-8") + f"verbose: {project_verbose}\n", encoding="utf-8"
+    )
+
+    main([str(project_dir), *flags], publisher=make_publisher())
+
+    assert ("entry e-0001: due" in _log(project_dir)) is expect_debug
+
+
 def test_reset_restores_the_ledger_and_leaves_the_chronicle_unchanged(project_dir, make_publisher):
     """Checks that --reset-ledger --yes clears publication outcomes but keeps the chronicle.
 
@@ -289,6 +317,7 @@ def test_reset_restores_the_ledger_and_leaves_the_chronicle_unchanged(project_di
     """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
     main([str(project_dir)], publisher=make_publisher())
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=make_publisher()) == 0
     chronicle_path = project_dir / "chronicle.yaml"
     chronicle_before = chronicle_path.read_bytes()
 
@@ -360,3 +389,117 @@ def test_parser_names_the_program():
     If it fails: build_parser() was given a different prog name.
     """
     assert build_parser().prog == "mb-blog"
+
+
+def _seed_published_ledger(project_dir):
+    """A ledger in which the three sample entries are published, each with a post URI.
+
+    Written directly, as after real publish runs. A real run would shift the schedule by the
+    lateness of each post, so the later entries would not be due in the same run.
+    """
+    published_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    entries = {
+        f"e-000{n}": LedgerEntry(
+            status="published",
+            published_at=published_at,
+            platform="bluesky",
+            platform_post_id=f"at://did:plc:test/app.bsky.feed.post/{n}",
+        )
+        for n in (1, 2, 3)
+    }
+    ledger = Ledger(schema_version=1, story_id="gift-of-the-magi-della", entries=entries)
+    LedgerFile(project_dir / "publication-ledger.yaml", ledger).save()
+
+
+def test_delete_posts_without_yes_is_a_usage_error(project_dir):
+    """Checks that --delete-posts without --yes is refused before anything is deleted.
+
+    Expected: exit code 2.
+    If it fails: the --yes check for --delete-posts in main() was removed.
+    """
+    with pytest.raises(SystemExit) as excinfo:
+        main([str(project_dir), "--delete-posts"])
+
+    assert excinfo.value.code == 2
+
+
+def test_reset_is_refused_while_posts_are_still_on_the_platform(project_dir, make_publisher):
+    """Checks that --reset-ledger does nothing while a published post has not been deleted.
+
+    Setup: entries are published, no deletion has run. Expected: exit 1 and the ledger file is
+    byte-for-byte unchanged, so the post IDs are kept.
+    If it fails: the reset would forget post IDs, and the next publish run would post again.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=False)
+    ledger_path = project_dir / "publication-ledger.yaml"
+    before = ledger_path.read_bytes()
+
+    code = main([str(project_dir), "--reset-ledger", "--yes"])
+
+    assert code == 1
+    assert ledger_path.read_bytes() == before
+
+
+def test_delete_posts_stops_at_rate_limit_and_resumes_from_the_record(project_dir, make_publisher):
+    """Checks that a rate limit stops the deletion run, keeps the deletions already made, and
+    that the next run deletes only the rest.
+
+    Setup: three posts; the second deletion is rate limited. Expected: the first run exits 1 with
+    "tomorrow" in blogger.log, only e-0001 has deleted_at set. The second run (no limit) deletes
+    e-0002 and e-0003 and exits 0.
+    If it fails: deletions are not recorded one by one, or a rate limit is not a stop.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=False)
+    limited = make_publisher(
+        delete_results=[
+            PublishResult(ok=True, post_id="post-1"),
+            PublishResult(ok=False, error_code="rate_limited", error_message="429", permanent=False),
+        ]
+    )
+
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=limited) == 1
+
+    ledger_path = project_dir / "publication-ledger.yaml"
+    ledger = load_yaml(ledger_path, Ledger)
+    assert ledger.entries["e-0001"].deleted_at is not None
+    assert ledger.entries["e-0002"].deleted_at is None
+    assert ledger.entries["e-0003"].deleted_at is None
+    assert ledger.entries["e-0001"].status == "published"
+    assert "tomorrow" in _log(project_dir)
+
+    later = make_publisher()
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=later) == 0
+    assert len(later.deleted) == 2
+    ledger = load_yaml(ledger_path, Ledger)
+    assert all(ledger.entries[e].deleted_at for e in ("e-0001", "e-0002", "e-0003"))
+
+
+def test_publish_does_not_repost_entries_whose_posts_were_deleted(project_dir, make_publisher):
+    """Checks that a deleted post leaves its entry "published", so a publish run posts nothing.
+
+    Expected: after deletion, the publish run exits 0 and the fake publisher receives no post.
+    If it fails: deletion changed the entry status, and the publish run would post it again.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=False)
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=make_publisher()) == 0
+
+    again = make_publisher()
+    assert main([str(project_dir)], publisher=again) == 0
+    assert again.published == []
+
+
+def test_delete_posts_is_refused_in_a_dry_run_project(project_dir, make_publisher):
+    """Checks that a project with publishing.dry_run: true deletes nothing.
+
+    Expected: exit 1, and the fake publisher receives no delete call.
+    If it fails: a dry-run project could delete live posts.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=True)
+    publisher = make_publisher()
+
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=publisher) == 1
+    assert publisher.deleted == []

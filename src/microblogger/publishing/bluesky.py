@@ -49,6 +49,10 @@ def _classify(exc: BaseException) -> tuple[str, bool]:
         return "rejected", True
     if isinstance(exc, RequestException):
         status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status == 429:
+            return "rate_limited", False
+        if status == 429:
+            return "rate_limited", False
         if status is not None and status >= 500:
             return "server", False
         return "rejected", True
@@ -73,16 +77,36 @@ class BlueskyPublisher:
     def _secrets(self) -> tuple[str, ...]:
         return (self._password,)
 
+    def _ensure_login(self) -> Any:
+        if self._client is None:
+            client = self._factory(self._service_url)
+            # The profile fetch is needed: send_post and delete_post take the account DID from it.
+            # Without it the SDK raises LoginRequiredError ("you must be logged in").
+            client.login(self._handle, self._password, fetch_bsky_profile=True)
+            self._client = client
+        return self._client
+
     def publish(self, text: str) -> PublishResult:
         try:
-            if self._client is None:
-                client = self._factory(self._service_url)
-                client.login(self._handle, self._password, fetch_bsky_profile=False)
-                self._client = client
-            response = self._client.send_post(text=text)
+            response = self._ensure_login().send_post(text=text)
         except Exception as exc:
             return translate_error(exc, self._secrets)
         return PublishResult(ok=True, post_id=response.uri)
+
+    def delete_post(self, post_id: str) -> PublishResult:
+        """Delete one post of this account. post_id is the AT URI stored in the ledger."""
+        try:
+            deleted = self._ensure_login().delete_post(post_id)
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        if not deleted:
+            return PublishResult(
+                ok=False,
+                error_code="rejected",
+                error_message="the service did not confirm the deletion",
+                permanent=True,
+            )
+        return PublishResult(ok=True, post_id=post_id)
 
     def healthcheck(self) -> HealthResult:
         """Log in and read the profile. Posts nothing (BL-25, CLI-4). Never returns the password."""

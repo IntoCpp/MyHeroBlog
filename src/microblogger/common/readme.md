@@ -31,7 +31,8 @@ One pydantic model per contract. Each model sets `schema_version: Literal[1]` an
 | --- | --- | --- |
 | `GenerationRequest` | `generation-request.yaml` | `story.id` URL-safe; `source.document_path` required, extension `.txt` or `.epub`; at least one of `frequency` / `max_posts_per_calendar_day`; `models` values non-empty if present; `allow_research` defaults false (§7.1). |
 | `Chronicle` | `chronicle.yaml` | `entry_id` unique; `text` non-empty and ≤ `max_post_length` when present; first `publish_after` is zero; offsets non-decreasing in file order (§7.2). |
-| `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10). |
+| `LedgerEntry` | ledger entry | `deleted_at` is set when `--delete-posts` removed the post; the entry stays `published`. |
+| `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10); `verbose` default false; `mb-blog` uses it as if `-v` were given. |
 | `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). Each entry has `attempts`, `last_error`, and `error_permanent` (true when the last failure cannot be fixed by a retry; §6.4). |
 | `CacheFile` | `cache-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
 

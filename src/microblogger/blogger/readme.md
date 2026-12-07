@@ -8,7 +8,7 @@ This readme is the summary for the folder. The design details are in the section
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, sets up logging, maps errors to exit codes. |
+| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--delete-posts --yes`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, sets up logging, maps errors to exit codes. |
 | `config.py` | Loads `project.yaml`. `require_origin` is checked only for a publish run, because a dry run does not need a start time. `require_credentials` names any missing variable (publish run and `--testconn`). |
 | `ledger.py` | `LedgerFile`: loads, creates, and saves `publication-ledger.yaml`. Gives each entry's state (unpublished when absent), records outcomes, adds lateness to the time adjustment, and resets. Refuses a ledger for another story. |
 | `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`. No I/O. |
@@ -61,7 +61,7 @@ Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (throug
 ### 6.1 CLI
 
 ```text
-mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --reset-ledger --yes]
+mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --delete-posts --yes | --reset-ledger --yes]
 ```
 
 | Option | Meaning |
@@ -70,15 +70,17 @@ mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --reset-ledger --yes]
 | `-v`, `--verbose` | verbose output (CLI-3) |
 | `--dry-run` | accelerated dry run: no timeline, no waiting, nothing published or written; the would-be posts are shown (BL-31, CLI-8) |
 | `--testconn` | check credentials and connectivity; no chronicle needed; no ledger change (CLI-4) |
-| `--reset-ledger` | restore every ledger entry to `unpublished` and `time_adjustment` to `0s` (BL-27) |
-| `--yes` | required with `--reset-ledger` (BL-29, CLI-5) |
+| `--delete-posts` | delete from the platform the post of every ledger entry that still has one, in ledger order; each deletion is recorded (`deleted_at`) and saved at once. Stops at a rate-limit error (exit 1): the service counts a deletion as a third of a post, so the operator runs it again the next day. Refused when `dry_run: true`. |
+| `--reset-ledger` | restore every ledger entry to `unpublished` and `time_adjustment` to `0s` (BL-27). Refused (exit 1) while an entry still has a post that is not deleted, because the reset forgets the post IDs and the next publish would post again. |
+| `--yes` | required with `--reset-ledger` and with `--delete-posts` (BL-29, CLI-5) |
 
 Modes:
 
 - Default (no flag): publish run.
-- `--dry-run`, `--testconn`, and `--reset-ledger` are mutually exclusive. Implemented with an argparse mutually exclusive group over those three options.
+- `--dry-run`, `--testconn`, `--delete-posts`, and `--reset-ledger` are mutually exclusive. Implemented with an argparse mutually exclusive group over those four options.
 - `--reset-ledger` without `--yes`: parser error, exit 2, message: "--reset-ledger requires --yes".
-- `--yes` alone: parser error ("--yes is only valid with --reset-ledger").
+- `--delete-posts` without `--yes`: parser error ("--delete-posts requires --yes").
+- `--yes` alone: parser error ("--yes is only valid with --reset-ledger or --delete-posts").
 - `dry_run: true` in `project.yaml` selects the same mode as `--dry-run`.
 
 ### 6.2 Publish run (`blogger/runner.py`)
@@ -181,7 +183,7 @@ Tests use `FakePublisher` or `DryRunPublisher`. They never construct `BlueskyPub
 
 ### 6.6 Ledger (`blogger/ledger.py`)
 
-Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `add_time_adjustment(delta)` (negative lateness is refused), `save()`, and `reset()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
+Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `mark_deleted(entry_id, at)`, `undeleted_post_ids()` (entries with a post ID and no `deleted_at`), `add_time_adjustment(delta)` (negative lateness is refused), `save()`, and `reset()`. `needs_deletion(entry)` is the test behind `undeleted_post_ids()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
 
 ```python
 def reset(ledger: Ledger) -> Ledger:

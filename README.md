@@ -16,7 +16,7 @@ The initial objective is to experiment with automated storytelling through micro
 
 ### Story Generator: `mb-generate`
 
-`mb-generate` builds the Story Chronicle (`chronicle.yaml`) for one project folder. The project folder holds `generation-request.yaml` and the source document it names. See `test_data/the_gift_of_the_magi/` for an example.
+`mb-generate` builds the Story Chronicle (`chronicle.yaml`) for one project folder. The project folder holds `generation-request.yaml` **must be fill by you** and the source document it names. See `test_data/the_gift_of_the_magi/` for an example.
 
 Usage, run from the project folder that contains `pyproject.toml`:
 
@@ -56,6 +56,7 @@ Exit codes: `0` success; `1` an error (the reason is in the console and in `gene
 ```powershell
 uv run mb-blog test_data\the_gift_of_the_magi --dry-run
 uv run mb-blog test_data\the_gift_of_the_magi
+uv run mb-blog test_data\the_gift_of_the_magi --delete-posts --yes
 uv run mb-blog test_data\the_gift_of_the_magi --reset-ledger --yes
 uv run mb-blog test_data\the_gift_of_the_magi -v
 uv run mb-blog --help
@@ -65,7 +66,8 @@ uv run mb-blog --help
 | --- | --- |
 | `mb-blog PROJECT_DIR` | Publishes the entries that are due now, in order. Stops at the first failure. If nothing is due, it says so and exits 0. If `dry_run: true` is set in `project.yaml`, it behaves as `--dry-run`. |
 | `--dry-run` | Lists every post in order, without waiting. Publishes nothing and writes nothing. The ledger is not created. |
-| `--reset-ledger --yes` | Sets every entry back to unpublished and the time adjustment to `0s`. The chronicle is not changed. Without `--yes` the command refuses and exits 2. |
+| `--delete-posts --yes` | Deletes from Bluesky every post recorded in the ledger, in order, and records each deletion in `publication-ledger.yaml` (`deleted_at`). The entries stay `published`, so a publish run does not post them again. It stops at a rate-limit error and exits 1; run it again the next day to continue, because the service counts each deletion as a third of a post. Refused for a `dry_run: true` project. Without `--yes` it refuses and exits 2. |
+| `--reset-ledger --yes` | Sets every entry back to unpublished and the time adjustment to `0s`. The chronicle is not changed. Refused (exit 1) while any post is still on Bluesky; run `--delete-posts --yes` first. Without `--yes` the command refuses and exits 2. |
 | `-v`, `--verbose` | Adds debug lines to the console and to `blogger.log`. |
 | `--testconn` | Checks the account. It logs in and reads the profile, and posts nothing. It needs `project.yaml` and the credentials, not the chronicle. It prints the service, the handle, and the result, never the password. If a credential variable is missing, it names it and exits 1. Setup: [`bluesky_how.md`](bluesky_how.md). |
 
@@ -76,6 +78,28 @@ Notes:
 - Transient errors are retried after 5 s and 15 s. A permanent error is not retried. It is recorded in the ledger, and later runs stop at that entry. To retry it, fix the cause, then set that entry's `status` back to `unpublished` in `publication-ledger.yaml`.
 - A publish run to Bluesky needs the two credential variables named in `project.yaml` (by default `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`), set in the environment or in `.env`. If one is missing, the run names it and stops before anything is posted.
 - Exit codes: `0` success, nothing due, or dry run; `1` an error or a failed entry; `2` bad arguments.
+
+### Real-life test: publish until done
+
+Use this to test a project on a live service. The script runs `mb-blog` again and again, waiting between runs, until every entry is posted. It is in [`scripts/`](scripts/readme.md).
+
+> **This posts to the live service.** It publishes real posts. Set `publishing.dry_run: false` in `project.yaml`, set the credentials, and use a test account.
+
+```powershell
+uv run python scripts/publish_until_done.py test_data\the_gift_of_the_magi
+uv run python scripts/publish_until_done.py test_data\the_gift_of_the_magi --interval 300
+uv run python scripts/publish_until_done.py --help
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `PROJECT_DIR` | The project folder. Required. |
+| `--interval SECONDS` | Wait between runs. Default 60. |
+
+- It stops with exit `0` when every entry is published.
+- It stops with exit `1` when an entry fails permanently, or when a run cannot start, for example because the credentials are missing. The message says why. Nothing is posted in that case.
+- It refuses to start when `dry_run: true` is set.
+- Stop it at any time with Ctrl+C. Published entries stay in the ledger, and running it again continues from the next unpublished entry.
 
 ## Developer
 
@@ -145,6 +169,7 @@ uv run pytest tests/test_secrets.py
 | [src/microblogger/](src/microblogger/readme.md) | The Python package behind both utilities. |
 | [tests/](tests/readme.md) | Automated tests, run with pytest. |
 | [test_data/](test_data/readme.md) | Sample source documents and project folders for the tests. |
+| [scripts/](scripts/readme.md) | Helper scripts for the operator, such as the real-life publish test. |
 
 ## 2. Development Approach
 
