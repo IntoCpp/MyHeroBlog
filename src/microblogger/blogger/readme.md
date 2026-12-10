@@ -47,6 +47,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 - **Saves after each outcome (BL-7).** A crash loses at most the post in flight.
 - **Dry run.** Uses the same chronicle checks, lists every entry, and writes nothing. It does not create a ledger.
 - **Reset (BL-27 to BL-29).** Needs `--yes`. Sets every entry to `unpublished` and the time adjustment to `0s`. The chronicle is read only to check the story id, and it is never changed.
+- **Auto-continue (optional, off by default).** A publish run with `auto_continue: true` in `project.yaml` first counts the chronicle entries the ledger does not record as published. If the count is below `continue_when_unpublished_below` (default 5), it runs one `mb-generate` part (`generator/pipeline.py`) and then publishes from the updated chronicle. It is never run in a dry run. A failure of that part is logged as `auto-continue failed` and publishing goes on. Its AI calls are counted in `generation-usage.yaml` like any other run.
 
 ## Status
 

@@ -15,10 +15,12 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from microblogger.blogger.cli import continue_story
 from microblogger.blogger.cli import main as run_blogger
 from microblogger.blogger.config import load_project_config
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.scheduler import next_entry
+from microblogger.common.env import load_dotenv_file
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import load_yaml, resolve_project_paths
 from microblogger.common.models import Chronicle
@@ -54,6 +56,23 @@ def _ledger_state(project_dir: Path):
     return entry, ledger.get(entry.entry_id)
 
 
+def _next_entry_or_continue(project_dir: Path):
+    """Like _ledger_state, but when nothing is left to publish, first run the next part of the
+    story if project.yaml has auto_continue on. mb-blog checks the queue only at the start of a
+    run, so without this check the script would stop before the next part is generated.
+    """
+    entry, state = _ledger_state(project_dir)
+    if entry is None:
+        load_dotenv_file()  # the API key is needed if a part is generated (mb-blog loads it too)
+        paths = resolve_project_paths(project_dir)
+        config = load_project_config(paths)
+        if config.auto_continue:
+            print("No entries left to publish. Checking whether the next part is needed.")
+            continue_story(paths, config)
+            entry, state = _ledger_state(project_dir)
+    return entry, state
+
+
 def _check_real_run(project_dir: Path) -> None:
     config = load_project_config(resolve_project_paths(project_dir))
     if config.publishing.dry_run:
@@ -66,7 +85,7 @@ def _check_real_run(project_dir: Path) -> None:
 def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep) -> int:
     _check_real_run(project_dir)
     while True:
-        entry, state = _ledger_state(project_dir)
+        entry, state = _next_entry_or_continue(project_dir)
         if entry is None:
             print("All entries are published. Done.")
             return EXIT_OK
@@ -78,7 +97,7 @@ def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep) -> in
             return EXIT_STOPPED
 
         code = run_blogger([str(project_dir)])
-        entry, state = _ledger_state(project_dir)
+        entry, state = _next_entry_or_continue(project_dir)
         if entry is None:
             print("All entries are published. Done.")
             return EXIT_OK

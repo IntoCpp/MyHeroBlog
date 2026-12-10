@@ -48,6 +48,18 @@ def project_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def story_dir(project_dir: Path) -> Path:
+    """The sample project before any generation: no chronicle.yaml, so the story has not started.
+
+    The sample folder ships with a chronicle (it is used by the Blogger tests). A generator test
+    that starts a story needs this variant, because mb-generate refuses a chronicle that has no
+    progress file.
+    """
+    (project_dir / "chronicle.yaml").unlink(missing_ok=True)
+    return project_dir
+
+
+@pytest.fixture
 def epub_source(tmp_path: Path) -> Path:
     """A small EPUB with two chapters, built in the test. Chapter one has two paragraphs and
     chapter two has one. Used to check EPUB reading (common/source.py).

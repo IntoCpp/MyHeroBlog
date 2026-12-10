@@ -15,6 +15,7 @@ Runs the normal publish path (the same code as `mb-blog PROJECT_DIR`) again and 
 - a run stopped for a reason the next run would repeat, such as missing credentials (exit 1, with the reason printed).
 
 It refuses to start when `project.yaml` has `publishing.dry_run: true`, so it cannot run by accident in dry-run mode.
+With `auto_continue: true` in `project.yaml`, it also generates the next part of the story (`mb-generate`, which costs money) when the queue runs low, the same as `mb-blog`. It checks again when no entries are left, so it does not stop before a new part is generated.
 It reads the same files and follows the same retry and ledger rules as `mb-blog`. It posts only what `mb-blog` would post.
 
-Usage: see the root README's User Manual, section "Real-life test: publish until done".
+Usage: see the root README's User Manual, section "Publish until done (real-life test)".

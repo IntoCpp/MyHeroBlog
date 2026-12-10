@@ -81,6 +81,9 @@ class StoryInfo(BaseModel):
 
 class SourceInfo(BaseModel):
     document_path: str = Field(min_length=1)
+    # Optional. The story starts at the first occurrence of this text; everything before it
+    # (imprint, preface, table of contents) is left out of the source the generator reads.
+    start_marker: str | None = Field(default=None, min_length=1)
 
     @field_validator("document_path")
     @classmethod
@@ -134,6 +137,10 @@ class StageModels(BaseModel):
 class GenerationInfo(BaseModel):
     models: StageModels = Field(default_factory=StageModels)
     allow_research: bool = False
+    # One run of mb-generate writes one part. The part's source text is cut at a paragraph break
+    # within batch_source_chars; batch_entries is the post count the model is asked to plan for.
+    batch_entries: int = Field(default=20, ge=1)
+    batch_source_chars: int = Field(default=20000, ge=1000)
 
 
 class GenerationRequest(_Contract):
@@ -262,6 +269,10 @@ class ProjectConfig(_Contract):
     publishing: PublishingConfig = Field(default_factory=PublishingConfig)
     # True makes mb-blog write debug lines, as if -v were given (blogger/cli.py).
     verbose: bool = False
+    # When on, mb-blog runs the next mb-generate part before publishing, if fewer than
+    # continue_when_unpublished_below entries are still unpublished (blogger/cli.py).
+    auto_continue: bool = False
+    continue_when_unpublished_below: int = Field(default=5, ge=0)
 
     @field_validator("platform")
     @classmethod
@@ -309,3 +320,56 @@ class CacheFile(_Contract):
     parameters: dict[str, Any] = Field(default_factory=dict)
     generated_at: AwareDatetime
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Generation progress (generation-progress.yaml) -------------------------------------
+
+
+class PartRecord(BaseModel):
+    """One finished part. The *_before fields let --redo-from rewind to the start of this part."""
+
+    part: int = Field(ge=1)
+    source_start: int = Field(ge=0)
+    source_end: int = Field(ge=0)
+    entries_added: int = Field(ge=0)
+    entry_id_before: str | None = None
+    summary_before: str = ""
+    plan_before: dict[str, Any] | None = None
+    recent_before: list[str] = Field(default_factory=list)
+    models: dict[str, str] = Field(default_factory=dict)
+    prompt_sha256: dict[str, str] = Field(default_factory=dict)
+    generated_at: AwareDatetime
+
+
+class GenerationProgress(_Contract):
+    """Where the story generation stands. The source offset is the authority for resuming."""
+
+    story_id: str = Field(min_length=1)
+    source_sha256: str = Field(min_length=1)
+    source_length: int = Field(ge=0)
+    source_offset: int = Field(default=0, ge=0)
+    complete: bool = False
+    running_summary: str = ""
+    previous_plan: dict[str, Any] | None = None
+    recent_texts: list[str] = Field(default_factory=list)
+    parts: list[PartRecord] = Field(default_factory=list)
+
+
+# --- Generation usage (generation-usage.yaml) --------------------------------------------
+
+
+class UsageRecord(BaseModel):
+    """Token use of one AI call. estimated_usd is None when the model has no price in the code."""
+
+    timestamp: AwareDatetime
+    part: int = Field(ge=1)
+    stage: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    requests: int = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    estimated_usd: float | None = None
+
+
+class UsageFile(_Contract):
+    records: list[UsageRecord] = Field(default_factory=list)

@@ -26,6 +26,8 @@ from microblogger.common.errors import ConfigError, MicroBloggerError
 from microblogger.common.files import ProjectPaths, load_yaml, resolve_project_paths
 from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
 from microblogger.common.models import Chronicle, ProjectConfig
+from microblogger.generator.agent_runner import OpenAIStageRunner, StageRunner
+from microblogger.generator.pipeline import run_generator
 from microblogger.publishing.base import Publisher
 from microblogger.publishing.dry_run import DryRunPublisher
 from microblogger.publishing.factory import make_publisher
@@ -77,7 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    publisher: Publisher | None = None,
+    generator_runner: StageRunner | None = None,
+) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.reset_ledger and not args.yes:
@@ -106,7 +112,9 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
             return _delete(paths, publisher)
         if args.testconn:
             return _testconn(paths, publisher)
-        return _publish(paths, dry_run=args.dry_run, publisher=publisher)
+        return _publish(
+            paths, dry_run=args.dry_run, publisher=publisher, generator_runner=generator_runner
+        )
     except MicroBloggerError as exc:
         logger.error("%s", exc)
         return exc.exit_code
@@ -196,7 +204,46 @@ def _testconn(paths: ProjectPaths, publisher: Publisher | None) -> int:
     return 1
 
 
-def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) -> int:
+def _unpublished_count(paths: ProjectPaths) -> int:
+    """Entries of the chronicle that the ledger does not record as published (0 if no chronicle)."""
+    if not paths.chronicle.is_file():
+        return 0
+    chronicle = load_yaml(paths.chronicle, Chronicle)
+    ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
+    return sum(1 for entry in chronicle.entries if ledger.get(entry.entry_id).status != "published")
+
+
+def continue_story(
+    paths: ProjectPaths, config: ProjectConfig, generator_runner: StageRunner | None = None
+) -> None:
+    """Run the next mb-generate part when the publishing queue runs low (project.yaml).
+
+    A failure is logged and publishing goes on with the entries already in the chronicle.
+    """
+    logger = logging.getLogger(LOGGER_NAME)
+    unpublished = _unpublished_count(paths)
+    if unpublished >= config.continue_when_unpublished_below:
+        return
+    logger.info(
+        "auto-continue: %d unpublished entries, below %d; generating the next part",
+        unpublished,
+        config.continue_when_unpublished_below,
+    )
+    try:
+        result = run_generator(paths.root, generator_runner or OpenAIStageRunner())
+    except MicroBloggerError as exc:
+        logger.error("auto-continue failed: %s Publishing goes on with the entries present.", exc)
+        return
+    if result.complete:
+        logger.info("auto-continue: the story is complete; no more parts to generate")
+
+
+def _publish(
+    paths: ProjectPaths,
+    dry_run: bool,
+    publisher: Publisher | None,
+    generator_runner: StageRunner | None = None,
+) -> int:
     config = load_project_config(paths)
 
     if dry_run or config.publishing.dry_run:
@@ -207,6 +254,8 @@ def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) ->
 
     origin = require_origin(config)
     publisher = publisher or _real_publisher(config)
+    if config.auto_continue:
+        continue_story(paths, config, generator_runner)
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
     return run_publish(

@@ -1,4 +1,4 @@
-"""Secrets check (acceptance 9, work-plan Phase 4 step 4).
+"""Secrets check (requirements acceptance criterion 9).
 
 Scans the files that go into git for credential values, and checks that the project files hold
 only variable names. Test code is not scanned: it contains fake secrets on purpose.

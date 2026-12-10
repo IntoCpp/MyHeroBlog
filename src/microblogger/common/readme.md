@@ -6,7 +6,7 @@ Code shared by both utilities: the file contracts, file I/O, durations, the sour
 | --- | --- |
 | `errors.py` | Exception types. Each one maps to exit code 1; argparse errors use 2. |
 | `durations.py` | Parses `0s`, `12h`, `1d` and other duration strings; formats them back. |
-| `models.py` | Pydantic models for the Generation Request, Story Chronicle, Project Configuration, Publication Ledger, and generator cache files. Rule checks from requirements §7 live here. |
+| `models.py` | Pydantic models for the Generation Request, Story Chronicle, Project Configuration, Publication Ledger, generator cache, progress, and usage files. Rule checks from requirements §7 live here. |
 | `files.py` | `load_yaml` (validates and names the field on error), `save_yaml_atomic` (temp file plus replace), `resolve_project_paths`. |
 | `source.py` | `read_source`: plain text (UTF-8) or EPUB (reading order, markup removed). |
 | `logging_setup.py` | `setup_logging` (console and file), `log_verbose` (debug lines, shown only with `-v`), and the redaction filter. |
@@ -34,7 +34,9 @@ One pydantic model per contract. Each model sets `schema_version: Literal[1]` an
 | `LedgerEntry` | ledger entry | `deleted_at` is set when `--delete-posts` removed the post; the entry stays `published`. |
 | `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10); `verbose` default false; `mb-blog` uses it as if `-v` were given. |
 | `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). Each entry has `attempts`, `last_error`, and `error_permanent` (true when the last failure cannot be fixed by a retry; §6.4). |
-| `CacheFile` | `cache-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
+| `CacheFile` | `cache-part-NNN-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
+| `GenerationProgress`, `PartRecord` | `generation-progress.yaml` | Source offset, completion, the story so far, and one record per finished part (generator readme §5.8). |
+| `UsageFile`, `UsageRecord` | `generation-usage.yaml` | One record per AI call with the token counts and the estimated cost (generator readme §5.8). |
 
 Durations: a `Duration` type parses `"0s"`, `"12h"`, `"1d"`, `"48h"` into `timedelta`.
 

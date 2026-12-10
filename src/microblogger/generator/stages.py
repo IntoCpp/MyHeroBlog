@@ -3,6 +3,7 @@
 Design §5.3 and requirements SG-24. Each stage has its own prompt file and model setting.
 """
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +61,15 @@ class StageSpec:
     @property
     def prompt_path(self) -> Path:
         return PROMPTS_DIR / self.prompt_file
+
+
+def prompt_fingerprint(spec: StageSpec) -> str:
+    """Short hash of the stage's prompt text. It changes when the prompt changes, so a part can
+    be checked against the prompt it was made with (the mixed-settings guard). No AI call."""
+    if not spec.prompt_path.is_file():
+        return "missing"
+    text = spec.prompt_path.read_text(encoding="utf-8")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 STAGES: tuple[StageSpec, ...] = (

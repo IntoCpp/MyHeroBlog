@@ -18,6 +18,8 @@ Every test has a docstring in three parts: what it checks, the expected result, 
 
 Test modules have unique file names across folders (for example the generator CLI tests are `generator/test_cli.py` and the Blogger CLI tests are `blogger/test_blog_cli.py`), because the sub-folders have no `__init__.py`. Give any new test module a name that no other folder uses.
 
+The batch feature has its own modules: `tests/generator/test_batching.py` (cutting the source), `test_parts.py` (multi-part runs, resume, `--redo-from`, hand edits, the mixed-settings guard, orphan chronicles), `test_usage.py` (the usage log and the estimate), and `tests/blogger/test_auto_continue.py` (auto-continue on, off, and after a generator failure).
+
 The fakes shared by the tests live in `conftest.py`: `FakeStageRunner` (generator, no AI call) and `FakePublisher` (Blogger, scripted results). `FakeClock` sets the time, so no test waits.
 
 ---

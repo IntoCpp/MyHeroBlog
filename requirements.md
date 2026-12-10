@@ -443,6 +443,7 @@ Rules:
 
 - Standard names: `cache-chapter-analysis.yaml`, `cache-story-planning.yaml`, `cache-blog-generation.yaml`.
 - `parameters` records every setting passed to the AI call, so a cached result can be compared with a new run.
+- Temperature: the generator sends a temperature only to models whose names start with `gpt-4` (for example `gpt-4o`), at the value in `agent_runner.py`. Other models (for example `gpt-6-luna`) reject that setting with HTTP 400, so it is not sent to them and `parameters.temperature` is recorded as `null`. The rule is in `generator/agent_runner.py` (`_temperature_for`), and this note records the decision.
 - Existence of a valid file means skip that stage’s AI call.
 - The Blogger must ignore cache files.
 - Deleting a cache file is the Phase 1 way to regenerate that stage. A later `--refresh-cache` flag is not required.

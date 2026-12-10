@@ -122,7 +122,8 @@ def test_resolve_project_paths_uses_standard_names(tmp_path):
     paths = resolve_project_paths(tmp_path)
     assert paths.chronicle == tmp_path / "chronicle.yaml"
     assert paths.ledger == tmp_path / "publication-ledger.yaml"
-    assert paths.cache_story_planning == tmp_path / "cache-story-planning.yaml"
+    assert paths.progress == tmp_path / "generation-progress.yaml"
+    assert paths.usage == tmp_path / "generation-usage.yaml"
     assert paths.blogger_log == tmp_path / "blogger.log"
 
 

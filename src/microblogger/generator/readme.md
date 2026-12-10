@@ -1,6 +1,6 @@
 # generator
 
-The Story Generator, the `mb-generate` command. It reads a project folder's `generation-request.yaml` and source document, runs three stages, and writes `chronicle.yaml`. Each stage's result is kept in a cache file so that later runs can skip the AI call.
+The Story Generator, the `mb-generate` command. It reads a project folder's `generation-request.yaml` and source document, runs three stages on one part of the source, and appends the part to `chronicle.yaml`. Each stage's result for a part is kept in a cache file so that later runs can skip the AI call. A run writes one part and records its position in `generation-progress.yaml`; the next run continues there until the story is complete.
 
 This readme is the summary for the folder. The design details are in the section at the end of this file, and the root README's Design section links here.
 
@@ -8,41 +8,55 @@ This readme is the summary for the folder. The design details are in the section
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Command line (`mb-generate PROJECT_DIR [-v]`). Loads `.env`, sets up logging, runs the pipeline, turns errors into exit codes. |
-| `pipeline.py` | Runs the flow: request, source, stages 1 to 3 (cache hit or AI call), validation, chronicle write. Writes the chronicle last. |
+| `cli.py` | Command line (`mb-generate PROJECT_DIR [-v] [--redo-from N] [--allow-mixed-settings]`). Loads `.env`, sets up logging, runs one part, turns errors into exit codes. |
+| `pipeline.py` | Runs one part: request, source, progress, the guards, stages 1 to 3 (cache hit or AI call), validation, chronicle append, progress write. Writes the chronicle before the progress file. |
+| `batching.py` | Cuts the source text into parts: at most `batch_source_chars`, cut at a line break. Pure functions, no I/O. |
+| `usage.py` | The usage log (`generation-usage.yaml`): one record per AI call, the price table, the estimate, and the run totals. |
 | `stages.py` | The three `StageSpec` records (name, payload model, model setting key, prompt file) and the payload models `ChapterAnalysis`, `StoryPlan`, `BlogGeneration`. |
 | `cache.py` | Reads and writes `cache-*.yaml`. A corrupt or mismatched file stops the run with a message that says how to recover. It is never overwritten automatically. |
 | `agent_runner.py` | The only module that imports the OpenAI Agents SDK. `OpenAIStageRunner` runs each stage as one agent call. The `StageRunner` protocol and `StageResult` are the interface that tests fake. |
 | `prompts/` (folder at the repository root) | The three stage prompts and their readme. The drafts need operator review before a real run. |
-| `chronicle_builder.py` | Builds the chronicle data from the request and the stage 3 output. The request supplies the story id, title, character, and content limits. |
+| `chronicle_builder.py` | Builds the chronicle data from the request and the stage 3 output of a part, appended to the chronicle so far. It gives the entries the next free ids and moves their offsets after the last entry. The request supplies the story id, title, character, and content limits. |
 | `validation.py` | Turns the chronicle rules (unique ids, first offset `0s`, non-decreasing offsets, length limit) into a `GenerationError` that names the problem. |
 
 ## How they interact
 
 ```text
 cli.main
-  -> pipeline.run_generator(project_dir, runner)
+  -> pipeline.run_generator(project_dir, runner, redo_from, allow_mixed_settings)
        -> common.files (paths, request)  -> common.source (source text)
+       -> progress: load generation-progress.yaml (or start), check story id and source hash
+       -> [redo_from] rewind: delete caches of later parts, cut chronicle, rewind offset
+       -> guards: chronicle and progress agree; model and prompt unchanged (unless allowed)
+       -> batching.next_part_end -> the part's source text
+       -> chronicle.yaml re-read and format-checked (before any AI call)
        -> for stage in stages.STAGES:
-            cache.load_cache  -> hit: use payload
-                              -> miss: runner.run_stage -> cache.write_cache
-       -> chronicle_builder.build_chronicle_data
-       -> validation.validate_chronicle
-       -> common.files.save_yaml_atomic(chronicle.yaml)
+            cache.load_cache(part)  -> hit: use payload
+                                    -> miss: runner.run_stage -> usage.append_usage -> cache.write_cache
+       -> chronicle_builder.merge_part -> validation.validate_chronicle
+       -> common.files.save_yaml_atomic(chronicle.yaml)     (written first)
+       -> save_yaml_atomic(generation-progress.yaml)         (then the record of the part)
 ```
 
 The pipeline takes the runner as a parameter, so tests pass a fake runner and make no AI call.
+The Blogger calls the same `run_generator` for auto-continue (`blogger/cli.py`).
 
 ## Behaviour
 
-- A stage with a valid cache file never calls the runner (SG-26). Delete the cache file to rerun that stage.
+- A stage of a part with a valid cache file never calls the runner (SG-26). A finished story makes no AI call at all.
 - A failed stage leaves no partial cache file (SG-25), and an earlier successful stage keeps its cache, so the next run resumes at the failed stage.
-- The chronicle is written only after every stage and every check succeeded. A failure keeps the previous `chronicle.yaml` (ERR-3).
+- The chronicle is appended only after every stage and every check of the part succeeded. A failure keeps the previous `chronicle.yaml` (ERR-3).
+- The parts follow each other: the second part sees the running summary, the previous plan and the last posts ("story so far"). Entry ids and offsets are continued by the tool.
+- Hand edits to `chronicle.yaml` are kept. The file is re-read and format-checked before any AI call.
+- A model or prompt that differs from the last part stops the run, unless `--allow-mixed-settings` is given. `--redo-from N` regenerates part N and later.
+- Every AI call is written to `generation-usage.yaml`, before its cache is written, so a paid call is never lost.
 - Logs record each stage's cache hit or miss and, for each AI call, the model and settings used (SG-12). The `-v` flag adds debug details. API keys and other secrets are masked.
 
 ## Status
 
-Phase 5 is code-complete. The real `OpenAIStageRunner` is the default. The prompt drafts in `prompts/` are not reviewed yet, so they must be reviewed before a real run. A run without `OPENAI_API_KEY` works only when all three cache files exist. Web research (`allow_research: true`) is refused until it is built.
+Phase 5 is code-complete. The real `OpenAIStageRunner` is the default. The prompt drafts in `prompts/` are not reviewed yet, so they must be reviewed before a real run. A run without `OPENAI_API_KEY` works only when the caches of the next part exist (or the story is complete). Web research (`allow_research: true`) is refused until it is built.
+
+Batching (one part per run) is built. The live measurement on the Musketeers EPUB is pending the operator's review of its project files.
 
 ---
 
@@ -62,26 +76,35 @@ mb-generate PROJECT_DIR [-v]
 
 No other options. Per-stage models come from the request file, not from the command line (§7.1).
 
-### 5.2 Pipeline
+### 5.2 Pipeline (one part per run)
 
 ```text
 load + validate generation-request.yaml          (SG-1)
 read source document (.txt or .epub)             (SG-2, §5.5)
+load generation-progress.yaml, or start one      (refuse another story id or a changed source hash)
+[--redo-from N]: rewind to part N                (delete caches of parts >= N, cut chronicle, offset)
+refuse if chronicle.yaml and progress disagree   (chronicle without progress, or progress without chronicle)
+if the source is used up: mark complete, print the notice, exit 0 (no AI call)
+refuse a changed model or prompt unless allowed  (mixed-settings guard)
+existing = validate chronicle.yaml if it exists  (before any AI call; hand edits are kept)
+part = parts done + 1; source text = batching.next_part_end(offset, batch_source_chars)
 for stage in [chapter_analysis, story_planning, blog_generation]:
-    if cache-<stage>.yaml exists:
+    if cache-part-<NNN>-<stage>.yaml exists:
         load and validate it -> payload           (SG-26; invalid -> GenerationError, no overwrite)
         log "cache hit"
     else:
-        build stage input (request incl. schedule and writing style + source (stage 1) + previous payloads)
+        build stage input (request, part target, story so far, source text (stage 1), earlier output)
         payload = agent_runner.run_stage(stage, input, model)   # single AI call
-        save cache-<stage>.yaml atomically                       (SG-25)
+        append the call to generation-usage.yaml                 (token counts, estimated cost)
+        save cache-part-<NNN>-<stage>.yaml atomically            (SG-25)
         log "cache miss, AI call made"
-entries = build chronicle entries from stage 3 payload
+entries = merge_part(existing, request, stage 3 output)  # ids e-NNNN continue; offsets continue
 validation.check(chronicle)                      (§5.6)
 save chronicle.yaml atomically                   (SG-10, SG-11, ERR-3)
+save generation-progress.yaml atomically         (offset, part record, rolling state)
 ```
 
-The chronicle is written only after all stages and all checks succeed. A failure at any stage leaves the chronicle untouched (ERR-3). Cache files written by earlier successful stages are kept, so a re-run can resume from the failed stage.
+The chronicle is written only after all stages and all checks of the part succeed. A failure at any stage leaves the chronicle untouched (ERR-3). Cache files of earlier successful stages are kept, so a re-run resumes from the failed stage. The chronicle is written before the progress file: if a crash falls between the two writes, the next run would repeat that part; the log names the part, and the operator checks the end of the chronicle.
 
 ### 5.3 Stages (`generator/stages.py`)
 
@@ -115,6 +138,7 @@ class StageResult:
     payload: BaseModel            # validated against spec.payload_model
     model: str                    # model actually used (logged, cached)
     parameters: dict[str, Any]    # settings used for the call (logged, cached; SG-12, §7.5)
+    usage: dict[str, int]         # requests, input_tokens, output_tokens of the call (usage log)
 
 class StageRunner(Protocol):
     def run_stage(self, spec: StageSpec, user_input: str, model: str) -> StageResult: ...
@@ -136,9 +160,7 @@ API key and base URL come from the environment (SG-21). They are never read from
 - `.epub`: `ebooklib` opens the package and the text of its document items is taken in spine (reading) order. Markup is removed with the standard library HTML parser. The result is plain text. No extracted copy is written to the project folder.
 - Any other extension is rejected before reading (ERR-1, §7.1).
 
-Stage 1 processes the extracted text chapter by chapter. Chapter boundaries are found by a simple regex on heading lines (for example `^(CHAPTER|Chapter)\b` or a Roman numeral line). If no chapter markers are found, the whole text is one chunk. The stage-1 prompt receives the current `running_summary` with each chunk. One AI call covers the whole stage, so the chunk loop is internal to the call.
-
-Stage 1 is one agent call in Phase 1. Chunking within the prompt keeps the call count, and therefore cost, predictable.
+Stage 1 of a part receives that part's source text only (`batch_source_chars` characters, cut at a line break by `batching.next_part_end`). Chapter boundaries are not used to cut parts. The stage-1 prompt receives the running summary of the previous part. One AI call covers each stage of a part, so the cost of a run is set by `batch_source_chars`.
 
 ### 5.6 Post-generation validation (`generator/validation.py`)
 
@@ -158,3 +180,25 @@ Checks the model does not perform reliably (for example the exact count of posts
 
 ---
 
+### 5.8 Progress and usage files (batching)
+
+Both files live in the project folder and are written atomically.
+
+**`generation-progress.yaml`** (`GenerationProgress` in `common/models.py`)
+
+| Field | Meaning |
+| --- | --- |
+| `story_id` | The story it belongs to. A file of another story is refused. |
+| `source_sha256`, `source_length` | Hash and length of the source text. A changed source is refused. |
+| `source_offset` | Character offset where the next part starts. The authority for resuming. |
+| `complete` | True when the source is used up. Later runs print the notice and make no AI call. |
+| `running_summary`, `previous_plan`, `recent_texts` | The story so far, for the next part (stage 1 summary, stage 2 plan, last posts). |
+| `parts` | One record per finished part: source start and end, entries added, the id of the last entry before the part (`entry_id_before`), the state before the part (for `--redo-from`), the models, and the prompt hashes. |
+
+**`generation-usage.yaml`** (`UsageFile`)
+
+One record per AI call: `timestamp`, `part`, `stage`, `model`, `requests`, `input_tokens`, `output_tokens`, and `estimated_usd` (null when the model has no price in `generator/usage.py`). A call that fails is not recorded, because the SDK reports no usage for it.
+
+**Cache files of a part** are named `cache-part-NNN-<stage>.yaml` (for example `cache-part-001-story-planning.yaml`). They keep the contract of §5.4 (`CacheFile`).
+
+**Entry ids and offsets.** The model numbers each part from `e-0001` and counts offsets from `0s`. The tool gives each new entry the next free `e-NNNN` id after the highest existing one, and moves its `publish_after` to start one `schedule.frequency` after the last entry of the chronicle (or at the last entry when no frequency is set).

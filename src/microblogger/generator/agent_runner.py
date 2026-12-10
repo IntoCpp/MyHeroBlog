@@ -23,6 +23,9 @@ log = logging.getLogger(f"{LOGGER_NAME}.generator")
 
 API_KEY_VARIABLE = "OPENAI_API_KEY"
 TEMPERATURE = 0.4  # one setting for all stages in Phase 5; recorded with every call
+# Only models whose names start with this prefix accept a temperature. Other models (for example
+# GPT-6 Luna) reject it with HTTP 400, so for them the setting is not sent and is recorded as None.
+TEMPERATURE_MODEL_PREFIX = "gpt-4"
 MAX_OUTPUT_TOKENS = 4000
 TOOLS: list[Any] = []  # no tools in Phase 5; web research is deferred (requirements SG-22)
 
@@ -38,6 +41,8 @@ class StageResult:
     payload: BaseModel
     model: str
     parameters: dict[str, Any] = field(default_factory=dict)
+    # requests, input_tokens, output_tokens of this call (empty if the SDK reported none).
+    usage: dict[str, int] = field(default_factory=dict)
 
 
 class StageRunner(Protocol):
@@ -65,6 +70,11 @@ def _provider_message(exc: Exception) -> str:
     return f"the AI call failed ({type(exc).__name__}); see generator.log for the error class"
 
 
+def _temperature_for(model: str) -> float | None:
+    """The temperature to send to this model, or None when the model does not accept one."""
+    return TEMPERATURE if model.startswith(TEMPERATURE_MODEL_PREFIX) else None
+
+
 class OpenAIStageRunner:
     """Runs one stage as one agent call with a structured output (design §5.4)."""
 
@@ -78,7 +88,8 @@ class OpenAIStageRunner:
             raise FileMissingError(f"prompt file not found: {spec.prompt_path}")
 
         instructions = spec.prompt_path.read_text(encoding="utf-8")
-        settings = ModelSettings(temperature=TEMPERATURE, max_tokens=MAX_OUTPUT_TOKENS)
+        temperature = _temperature_for(model)
+        settings = ModelSettings(temperature=temperature, max_tokens=MAX_OUTPUT_TOKENS)
         agent = Agent(
             name=f"microblogger-{spec.name}",
             instructions=instructions,
@@ -110,10 +121,24 @@ class OpenAIStageRunner:
             )
 
         parameters: dict[str, Any] = {
-            "temperature": TEMPERATURE,
+            "temperature": temperature,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
             "tools": [],
             "prompt_file": spec.prompt_path.name,
             "prompt_sha256": _prompt_hash(instructions),
         }
-        return StageResult(payload=payload, model=model, parameters=parameters)
+        return StageResult(
+            payload=payload, model=model, parameters=parameters, usage=_usage_of(result)
+        )
+
+
+def _usage_of(result: object) -> dict[str, int]:
+    """Token counts of one run, from the SDK's run context. Empty when the SDK reports none."""
+    usage = getattr(getattr(result, "context_wrapper", None), "usage", None)
+    if usage is None:
+        return {}
+    return {
+        "requests": int(usage.requests),
+        "input_tokens": int(usage.input_tokens),
+        "output_tokens": int(usage.output_tokens),
+    }

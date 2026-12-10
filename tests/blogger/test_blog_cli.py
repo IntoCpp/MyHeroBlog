@@ -363,7 +363,7 @@ def test_missing_chronicle_is_reported(project_dir):
     assert "required file not found" in _log(project_dir)
 
 
-def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir, make_runner):
+def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(story_dir, make_runner):
     """Cross-check between the two utilities: a chronicle made by mb-generate must be accepted
     by mb-blog --dry-run.
 
@@ -371,13 +371,13 @@ def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir,
     If it fails: the generator's output no longer matches what the Blogger's Chronicle model
     accepts. Compare models.Chronicle with generator/chronicle_builder.py.
     """
-    run_generator(project_dir, make_runner())
-    chronicle = load_yaml(project_dir / "chronicle.yaml", Chronicle)
+    run_generator(story_dir, make_runner())
+    chronicle = load_yaml(story_dir / "chronicle.yaml", Chronicle)
 
-    code = main([str(project_dir), "--dry-run"])
+    code = main([str(story_dir), "--dry-run"])
 
     assert code == 0
-    log = _log(project_dir)
+    log = _log(story_dir)
     for entry in chronicle.entries:
         assert f"DRY RUN would publish {entry.entry_id}" in log
 
