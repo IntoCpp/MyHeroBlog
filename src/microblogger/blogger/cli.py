@@ -4,7 +4,7 @@ Usage:
   mb-blog PROJECT_DIR [-v]                      publish due entries (or a dry run, if
                                                 project.yaml says so)
   mb-blog PROJECT_DIR [-v] --dry-run            list the posts in order, publish nothing
-  mb-blog PROJECT_DIR [-v] --delete-posts --yes delete the platform posts of the ledger
+  mb-blog PROJECT_DIR [-v] --delete-posts --yes delete every post of the account
   mb-blog PROJECT_DIR [-v] --reset-ledger --yes restore the ledger to a first-run state
                                                 (refused while posts are not deleted)
   mb-blog PROJECT_DIR [-v] --testconn           log in, read the profile, post nothing
@@ -26,6 +26,8 @@ from microblogger.common.errors import ConfigError, MicroBloggerError
 from microblogger.common.files import ProjectPaths, load_yaml, resolve_project_paths
 from microblogger.common.logging_setup import LOGGER_NAME, log_run_start, setup_logging
 from microblogger.common.models import Chronicle, ProjectConfig
+from microblogger.generator.agent_runner import OpenAIStageRunner, StageRunner
+from microblogger.generator.pipeline import run_generator
 from microblogger.publishing.base import Publisher
 from microblogger.publishing.dry_run import DryRunPublisher
 from microblogger.publishing.factory import make_publisher
@@ -62,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument(
         "--delete-posts",
         action="store_true",
-        help="delete from the platform every post recorded in the ledger (needs --yes)",
+        help="delete every post of the account, to start the story again (needs --yes)",
     )
     modes.add_argument(
         "--reset-ledger",
@@ -77,7 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    publisher: Publisher | None = None,
+    generator_runner: StageRunner | None = None,
+) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.reset_ledger and not args.yes:
@@ -106,7 +112,9 @@ def main(argv: Sequence[str] | None = None, publisher: Publisher | None = None) 
             return _delete(paths, publisher)
         if args.testconn:
             return _testconn(paths, publisher)
-        return _publish(paths, dry_run=args.dry_run, publisher=publisher)
+        return _publish(
+            paths, dry_run=args.dry_run, publisher=publisher, generator_runner=generator_runner
+        )
     except MicroBloggerError as exc:
         logger.error("%s", exc)
         return exc.exit_code
@@ -166,7 +174,7 @@ def _reset(paths: ProjectPaths) -> int:
 
 
 def _delete(paths: ProjectPaths, publisher: Publisher | None) -> int:
-    """Delete the platform posts recorded in the ledger. Needs the real account (not a dry run)."""
+    """Delete every post of the account, and record it in the ledger. Not in a dry run."""
     config = load_project_config(paths)
     if config.publishing.dry_run:
         raise ConfigError(
@@ -175,9 +183,6 @@ def _delete(paths: ProjectPaths, publisher: Publisher | None) -> int:
         )
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
-    if ledger.undeleted_post_ids() == []:
-        logging.getLogger(LOGGER_NAME).info("no posts to delete")
-        return 0
     publisher = publisher or _real_publisher(config)
     return run_delete(ledger, publisher)
 
@@ -196,7 +201,46 @@ def _testconn(paths: ProjectPaths, publisher: Publisher | None) -> int:
     return 1
 
 
-def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) -> int:
+def _unpublished_count(paths: ProjectPaths) -> int:
+    """Entries of the chronicle that the ledger does not record as published (0 if no chronicle)."""
+    if not paths.chronicle.is_file():
+        return 0
+    chronicle = load_yaml(paths.chronicle, Chronicle)
+    ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
+    return sum(1 for entry in chronicle.entries if ledger.get(entry.entry_id).status != "published")
+
+
+def continue_story(
+    paths: ProjectPaths, config: ProjectConfig, generator_runner: StageRunner | None = None
+) -> None:
+    """Run the next mb-generate part when the publishing queue runs low (project.yaml).
+
+    A failure is logged and publishing goes on with the entries already in the chronicle.
+    """
+    logger = logging.getLogger(LOGGER_NAME)
+    unpublished = _unpublished_count(paths)
+    if unpublished >= config.continue_when_unpublished_below:
+        return
+    logger.info(
+        "auto-continue: %d unpublished entries, below %d; generating the next part",
+        unpublished,
+        config.continue_when_unpublished_below,
+    )
+    try:
+        result = run_generator(paths.root, generator_runner or OpenAIStageRunner())
+    except MicroBloggerError as exc:
+        logger.error("auto-continue failed: %s Publishing goes on with the entries present.", exc)
+        return
+    if result.complete:
+        logger.info("auto-continue: the story is complete; no more parts to generate")
+
+
+def _publish(
+    paths: ProjectPaths,
+    dry_run: bool,
+    publisher: Publisher | None,
+    generator_runner: StageRunner | None = None,
+) -> int:
     config = load_project_config(paths)
 
     if dry_run or config.publishing.dry_run:
@@ -207,6 +251,8 @@ def _publish(paths: ProjectPaths, dry_run: bool, publisher: Publisher | None) ->
 
     origin = require_origin(config)
     publisher = publisher or _real_publisher(config)
+    if config.auto_continue:
+        continue_story(paths, config, generator_runner)
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
     return run_publish(

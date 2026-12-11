@@ -79,10 +79,12 @@ def run_publish(
         previous = ledger.get(entry.entry_id)
         if previous.status == "failed" and previous.error_permanent:
             log.error(
-                "entry %s failed permanently in an earlier run (%s). Fix the cause, then set "
-                "its status to unpublished in publication-ledger.yaml to retry it.",
+                "entry %s failed permanently in an earlier run (%s). The error is in the "
+                "ledger %s and must be reset: fix the cause, then set the entry's status to "
+                "unpublished in that file.",
                 entry.entry_id,
                 previous.last_error,
+                ledger.path,
             )
             return EXIT_FAILED
 
@@ -115,6 +117,19 @@ def run_publish(
         ledger.mark_failed(entry.entry_id, message, result.permanent, attempts)
         ledger.save()
         log.error("entry %s failed; the run stops here (%s)", entry.entry_id, message)
+        if result.permanent:
+            log.error(
+                "the error is in the ledger %s and must be reset: fix the cause, then set the "
+                "status of %s to unpublished in that file.",
+                ledger.path,
+                entry.entry_id,
+            )
+        else:
+            log.info(
+                "the error is in the ledger %s; the next run retries %s first.",
+                ledger.path,
+                entry.entry_id,
+            )
         return EXIT_FAILED
 
 
@@ -123,26 +138,41 @@ def run_delete(
     publisher: Publisher,
     now: Callable[[], datetime] = utc_now,
 ) -> int:
-    """Delete the post of every published entry that still has one, in ledger order.
+    """Delete every post of the account, so the story can start again on a clean account.
 
-    Each deletion is saved at once, so a stopped run can continue later. The service counts a
-    deletion as a third of a post toward its rate limit. On a rate-limit error the run stops and
-    the operator is asked to run it again the next day (EXIT_FAILED). Other errors also stop it.
+    The account's own list of posts decides what is deleted, not the ledger: a post the operator
+    removed by hand does not stop the run, and a post the ledger does not know is deleted too.
+    When a deleted post belongs to a ledger entry, the entry is marked at once and saved, so a
+    stopped run can continue later. When the account is empty, the entries whose post was
+    already gone are marked as well, so --reset-ledger is allowed.
+
+    The service counts a deletion as a third of a post toward its rate limit. On a rate-limit
+    error the run stops and the operator is asked to run it again the next day (EXIT_FAILED).
+    Other errors also stop it.
     """
-    pending = ledger.undeleted_post_ids()
-    if not pending:
-        log.info("no posts to delete")
-        return EXIT_OK
+    listed = publisher.list_post_ids()
+    if not listed.ok:
+        log.error(
+            "could not list the posts of the account (%s: %s); nothing was deleted.",
+            listed.error_code,
+            listed.error_message,
+        )
+        return EXIT_FAILED
+    log.info("the account has %d post(s); all of them are deleted", len(listed.post_ids))
 
+    entry_of_post = {ledger.get(e).platform_post_id: e for e in ledger.undeleted_post_ids()}
     deleted = 0
-    for entry_id in pending:
-        post_id = ledger.get(entry_id).platform_post_id
+    for post_id in listed.post_ids:
+        entry_id = entry_of_post.get(post_id)
         result = publisher.delete_post(post_id)
         if result.ok:
-            ledger.mark_deleted(entry_id, now())
-            ledger.save()
             deleted += 1
-            log.info("deleted the post of %s (%s)", entry_id, post_id)
+            if entry_id is None:
+                log.info("deleted a post that is not in the ledger (%s)", post_id)
+            else:
+                ledger.mark_deleted(entry_id, now())
+                ledger.save()
+                log.info("deleted the post of %s (%s)", entry_id, post_id)
             continue
 
         if result.error_code == "rate_limited":
@@ -154,15 +184,25 @@ def run_delete(
             )
         else:
             log.error(
-                "could not delete the post of %s (%s: %s); the run stops here. Deletions so far "
+                "could not delete the post %s (%s: %s); the run stops here. Deletions so far "
                 "are recorded.",
-                entry_id,
+                post_id,
                 result.error_code,
                 result.error_message,
             )
         return EXIT_FAILED
 
-    log.info("all posts are deleted (%d in this run)", deleted)
+    gone = ledger.undeleted_post_ids()
+    for entry_id in gone:
+        ledger.mark_deleted(entry_id, now())
+        log.info(
+            "the post of %s (%s) was no longer on the account; marked as deleted",
+            entry_id,
+            ledger.get(entry_id).platform_post_id,
+        )
+    if gone:
+        ledger.save()
+    log.info("all posts of the account are deleted (%d in this run)", deleted)
     return EXIT_OK
 
 

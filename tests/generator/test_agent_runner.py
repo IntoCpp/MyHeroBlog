@@ -64,6 +64,24 @@ def test_agent_is_built_with_model_output_type_and_settings(monkeypatch, canned_
     assert result.payload == canned_payloads["story_planning"]
 
 
+def test_temperature_is_not_sent_to_a_model_that_rejects_it(monkeypatch, canned_payloads):
+    """Checks that a model outside the temperature-accepting family (GPT-6 Luna) gets no
+    temperature setting, and that the saved record says None for it.
+
+    Expected: agent.model_settings.temperature is None and parameters["temperature"] is None.
+    If it fails: the call is sent with temperature, and the API refuses it with HTTP 400 (the
+    Musketeers run of the GPT-6 models failed that way).
+    """
+    record: list = []
+    _fake_run(monkeypatch, _payloads(canned_payloads), record)
+
+    result = OpenAIStageRunner().run_stage(STAGES[1], "x", "gpt-6-luna")
+
+    agent, _ = record[0]
+    assert agent.model_settings.temperature is None
+    assert result.parameters["temperature"] is None
+
+
 def test_parameters_record_settings_prompt_name_and_hash(monkeypatch, canned_payloads):
     """Checks the record saved with each AI result: temperature, tools, prompt file name, and a
     12-character hash of the prompt text (so a changed prompt can be spotted later).
@@ -211,12 +229,12 @@ def test_every_stage_has_a_non_empty_prompt_file(spec):
 
 
 def test_pipeline_records_model_and_settings_in_cache_and_log(
-    project_dir, monkeypatch, canned_payloads, caplog
+    story_dir, monkeypatch, canned_payloads, caplog
 ):
     """Checks, end to end with the real runner (AI call mocked), that the model and settings
     are saved in the cache file and written to the log.
 
-    Expected: cache-blog-generation.yaml has the model, prompt file and prompt hash, and the log
+    Expected: cache-part-001-blog-generation.yaml has the model, prompt file and prompt hash, and the log
     says "model gpt-4o" and shows the temperature.
     If it fails: the traceability record (SG-12) is lost somewhere between the runner and the
     pipeline.
@@ -226,9 +244,9 @@ def test_pipeline_records_model_and_settings_in_cache_and_log(
     _fake_run(monkeypatch, _payloads(canned_payloads), [])
 
     with caplog.at_level(logging.INFO):
-        run_generator(project_dir, OpenAIStageRunner(), now=lambda: NOW)
+        run_generator(story_dir, OpenAIStageRunner(), now=lambda: NOW)
 
-    cache = (project_dir / "cache-blog-generation.yaml").read_text(encoding="utf-8")
+    cache = (story_dir / "cache-part-001-blog-generation.yaml").read_text(encoding="utf-8")
     assert "model: gpt-4o" in cache
     assert "prompt_file: blog_generation.md" in cache
     assert "prompt_sha256" in cache

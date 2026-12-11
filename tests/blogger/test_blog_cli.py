@@ -7,7 +7,7 @@ from microblogger.blogger.ledger import LedgerFile
 from microblogger.common.files import load_yaml
 from microblogger.common.models import Chronicle, Ledger, LedgerEntry
 from microblogger.generator.pipeline import run_generator
-from microblogger.publishing.base import PublishResult
+from microblogger.publishing.base import PostListResult, PublishResult
 
 ORIGIN_PAST = "2020-01-01T00:00:00Z"
 
@@ -316,8 +316,9 @@ def test_reset_restores_the_ledger_and_leaves_the_chronicle_unchanged(project_di
     If it fails: _reset() changes the chronicle, or LedgerFile.reset() does not clear everything.
     """
     _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
-    main([str(project_dir)], publisher=make_publisher())
-    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=make_publisher()) == 0
+    account = make_publisher()
+    main([str(project_dir)], publisher=account)
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=account) == 0
     chronicle_path = project_dir / "chronicle.yaml"
     chronicle_before = chronicle_path.read_bytes()
 
@@ -363,7 +364,7 @@ def test_missing_chronicle_is_reported(project_dir):
     assert "required file not found" in _log(project_dir)
 
 
-def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir, make_runner):
+def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(story_dir, make_runner):
     """Cross-check between the two utilities: a chronicle made by mb-generate must be accepted
     by mb-blog --dry-run.
 
@@ -371,13 +372,13 @@ def test_chronicle_from_the_phase_2_pipeline_is_accepted_by_dry_run(project_dir,
     If it fails: the generator's output no longer matches what the Blogger's Chronicle model
     accepts. Compare models.Chronicle with generator/chronicle_builder.py.
     """
-    run_generator(project_dir, make_runner())
-    chronicle = load_yaml(project_dir / "chronicle.yaml", Chronicle)
+    run_generator(story_dir, make_runner())
+    chronicle = load_yaml(story_dir / "chronicle.yaml", Chronicle)
 
-    code = main([str(project_dir), "--dry-run"])
+    code = main([str(story_dir), "--dry-run"])
 
     assert code == 0
-    log = _log(project_dir)
+    log = _log(story_dir)
     for entry in chronicle.entries:
         assert f"DRY RUN would publish {entry.entry_id}" in log
 
@@ -389,6 +390,9 @@ def test_parser_names_the_program():
     If it fails: build_parser() was given a different prog name.
     """
     assert build_parser().prog == "mb-blog"
+
+
+POST_URIS = [f"at://did:plc:test/app.bsky.feed.post/{n}" for n in (1, 2, 3)]
 
 
 def _seed_published_ledger(project_dir):
@@ -453,6 +457,7 @@ def test_delete_posts_stops_at_rate_limit_and_resumes_from_the_record(project_di
     _seed_published_ledger(project_dir)
     _set_project(project_dir, dry_run=False)
     limited = make_publisher(
+        account_posts=POST_URIS,
         delete_results=[
             PublishResult(ok=True, post_id="post-1"),
             PublishResult(ok=False, error_code="rate_limited", error_message="429", permanent=False),
@@ -469,9 +474,9 @@ def test_delete_posts_stops_at_rate_limit_and_resumes_from_the_record(project_di
     assert ledger.entries["e-0001"].status == "published"
     assert "tomorrow" in _log(project_dir)
 
-    later = make_publisher()
+    later = make_publisher(account_posts=POST_URIS[1:])
     assert main([str(project_dir), "--delete-posts", "--yes"], publisher=later) == 0
-    assert len(later.deleted) == 2
+    assert later.deleted == POST_URIS[1:]
     ledger = load_yaml(ledger_path, Ledger)
     assert all(ledger.entries[e].deleted_at for e in ("e-0001", "e-0002", "e-0003"))
 
@@ -484,7 +489,8 @@ def test_publish_does_not_repost_entries_whose_posts_were_deleted(project_dir, m
     """
     _seed_published_ledger(project_dir)
     _set_project(project_dir, dry_run=False)
-    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=make_publisher()) == 0
+    account = make_publisher(account_posts=POST_URIS)
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=account) == 0
 
     again = make_publisher()
     assert main([str(project_dir)], publisher=again) == 0
@@ -503,3 +509,51 @@ def test_delete_posts_is_refused_in_a_dry_run_project(project_dir, make_publishe
 
     assert main([str(project_dir), "--delete-posts", "--yes"], publisher=publisher) == 1
     assert publisher.deleted == []
+
+
+def test_delete_posts_empties_the_account_even_after_a_post_was_deleted_by_hand(
+    project_dir, make_publisher
+):
+    """Checks that --delete-posts deletes every post of the account, not only the ledger's, and
+    is not stopped by a post the operator already removed by hand.
+
+    Setup: the ledger has three posts; on the account, post 2 is gone (deleted by hand) and there
+    is a post the ledger does not know. Expected: exit 0; posts 1, 3 and the unknown post are
+    deleted; all three entries are marked deleted, so --reset-ledger is then accepted.
+    If it fails: run_delete() works from the ledger again, and a hand deletion blocks the restart.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=False)
+    unknown = "at://did:plc:test/app.bsky.feed.post/99"
+    account = make_publisher(account_posts=[POST_URIS[0], POST_URIS[2], unknown])
+
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=account) == 0
+
+    assert account.deleted == [POST_URIS[0], POST_URIS[2], unknown]
+    assert account.account_posts == []
+    ledger = load_yaml(project_dir / "publication-ledger.yaml", Ledger)
+    assert all(ledger.entries[e].deleted_at for e in ("e-0001", "e-0002", "e-0003"))
+    assert "no longer on the account" in _log(project_dir)
+    assert main([str(project_dir), "--reset-ledger", "--yes"]) == 0
+
+
+def test_delete_posts_stops_when_the_account_cannot_be_listed(project_dir, make_publisher):
+    """Checks that a failure to read the account's posts deletes nothing and marks nothing.
+
+    Expected: exit 1, no delete call, and the ledger file is byte-for-byte unchanged.
+    If it fails: entries would be marked deleted while their posts are still online.
+    """
+    _seed_published_ledger(project_dir)
+    _set_project(project_dir, dry_run=False)
+    ledger_path = project_dir / "publication-ledger.yaml"
+    before = ledger_path.read_bytes()
+    account = make_publisher(
+        account_posts=POST_URIS,
+        list_result=PostListResult(ok=False, error_code="network", error_message="down"),
+    )
+
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=account) == 1
+
+    assert account.deleted == []
+    assert ledger_path.read_bytes() == before
+    assert "could not list the posts of the account" in _log(project_dir)

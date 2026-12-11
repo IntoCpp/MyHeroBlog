@@ -8,7 +8,7 @@ Purpose: keep a hierarchy of readme files so that anyone can browse the project 
 2. **Overview with links to sub-folders.** When a folder has sub-folders, its readme gives an overview of them and links to each sub-folder's readme, which holds the details for that part.
 3. **Test folders are an exception.** Folders that contain only test data or test code do not need their own readme. Only the main test folder has a readme with details.
 4. **Code folders double as design documents.** If a folder contains code, its readme also serves as the design document for that folder: modules, responsibilities, and how they interact.
-5. **Design moves to the root readme after the initial coding phase.** Once the initial coding phase is complete, the main design document is replaced by a section titled "Design" in the root `README.md`. That section gives an overview of the design and references the readmes in the sub-folders.
+5. **The design stays in its own reference document after the initial coding phase.** Once the initial coding phase is complete, the main design document is kept as a separate file at the root and becomes a reference document: it gives an overview of the design and references the readmes in the sub-folders. The root `README.md` has a short section titled "Design" that only points to it. This keeps the root readme small, so working on it does not mean reading the whole design.
 6. **Root lists the sub-folders.** The root `README.md` lists every sub-folder with a one-line description and a link to that folder's readme.
 7. **Maintenance.** After the initial coding phase, documentation is updated in the same change as the code it describes.
 

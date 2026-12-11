@@ -231,3 +231,60 @@ def test_delete_rate_limit_is_transient_so_the_run_can_stop_and_resume():
     assert result.ok is False
     assert result.error_code == "rate_limited"
     assert result.permanent is False
+
+
+class FakeRepo:
+    """Stands in for client.com.atproto.repo: list_records returns the scripted pages in order."""
+
+    def __init__(self, pages, error=None):
+        self.pages = list(pages)
+        self.error = error
+        self.calls: list[dict] = []
+
+    def list_records(self, params):
+        self.calls.append(dict(params))
+        if self.error:
+            raise self.error
+        uris, cursor = self.pages.pop(0)
+        records = [SimpleNamespace(uri=uri) for uri in uris]
+        return SimpleNamespace(records=records, cursor=cursor)
+
+
+def _with_repo(client: FakeClient, repo: FakeRepo) -> FakeClient:
+    client.com = SimpleNamespace(atproto=SimpleNamespace(repo=repo))
+    return client
+
+
+def test_list_post_ids_reads_every_page_of_the_account_posts():
+    """Checks that list_post_ids reads the account's post records page by page until the end.
+
+    Setup: two pages, the first with a cursor. Expected: ok, the URIs of both pages in order, the
+    second request carries the cursor, and every request asks for this account's posts only.
+    If it fails: --delete-posts would leave posts after the first 100 on the account.
+    """
+    repo = FakeRepo([(["at://a/1", "at://a/2"], "next"), (["at://a/3"], None)])
+    client = _with_repo(FakeClient(), repo)
+
+    result = _publisher(client).list_post_ids()
+
+    assert result.ok is True
+    assert result.post_ids == ["at://a/1", "at://a/2", "at://a/3"]
+    assert "cursor" not in repo.calls[0]
+    assert repo.calls[1]["cursor"] == "next"
+    assert all(c["repo"] == "did:plc:test" for c in repo.calls)
+    assert all(c["collection"] == "app.bsky.feed.post" for c in repo.calls)
+
+
+def test_list_post_ids_reports_an_error_as_a_result():
+    """Checks that a listing failure is returned as a result, classified like other errors.
+
+    Expected: ok False, error_code "network", permanent False; no exception.
+    If it fails: the runner would crash instead of stopping cleanly before deleting anything.
+    """
+    client = _with_repo(FakeClient(), FakeRepo([], error=NetworkError()))
+
+    result = _publisher(client).list_post_ids()
+
+    assert result.ok is False
+    assert result.error_code == "network"
+    assert result.permanent is False

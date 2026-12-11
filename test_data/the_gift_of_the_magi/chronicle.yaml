@@ -1,29 +1,49 @@
-# Hand-written sample chronicle for tests and operator review.
-# Generation will overwrite this file. Offsets are relative to publishing.origin.
 schema_version: 1
 story:
-  id: "gift-of-the-magi-della"
-  title: "The Gift of the Magi"
-  character_name: "Della"
-generated_at: "2026-12-02T18:00:00Z"
+  id: gift-of-the-magi-della
+  title: The Gift of the Magi
+  character_name: Della
+generated_at: '2026-12-05T00:45:42.284768Z'
 content:
-  language: "en"
+  language: en
   max_post_length: 300
 generator:
-  notes: "Sample entries for the test project; not produced by a live generator run."
+  notes: ''
 entries:
-  - entry_id: "e-0001"
-    publish_after: "0s"                 # time zero; first post
-    text: "One dollar and eighty-seven cents. Tomorrow is Christmas, and I still have nothing worthy of Jim."
-    in_story_time: "Christmas Eve, afternoon"
-    notes: null
-  - entry_id: "e-0002"
-    publish_after: "12h"
-    text: "Madame Sofronie counted my hair like grocery. Twenty dollars. I did not let myself think until I was back on the stair."
-    in_story_time: "Christmas Eve, after the sale"
-    notes: null
-  - entry_id: "e-0003"
-    publish_after: "24h"
-    text: "Jim's watch will have a chain at last. I can hardly keep my hands from my shortened hair until he comes through the door."
-    in_story_time: "Christmas Eve, waiting"
-    notes: null
+- entry_id: e-0001
+  publish_after: 0s
+  text: $1.87. That’s all I have to my name. I’ve counted it thrice, hoping for a
+    miracle. Christmas Eve, and I can’t buy Jim a gift. Tears fall, but what can they
+    buy?
+  in_story_time: Morning
+  notes: null
+- entry_id: e-0002
+  publish_after: 12h
+  text: Our little flat feels colder today. Money’s always tight, but love keeps us
+    warm. I’ve decided—I’ll sell my hair. Jim deserves something special.
+  in_story_time: Afternoon
+  notes: null
+- entry_id: e-0003
+  publish_after: 1d
+  text: Sold my hair for $20. It felt like losing a part of me, but Jim’s smile will
+    be worth it. Bought him a platinum chain for his watch. My heart’s lighter.
+  in_story_time: Evening
+  notes: null
+- entry_id: e-0004
+  publish_after: 36h
+  text: Home again, with curls now short and bouncing. I hope Jim won’t mind. His
+    gift is hidden, and I can’t wait to see his eyes light up.
+  in_story_time: Night
+  notes: null
+- entry_id: e-0005
+  publish_after: 2d
+  text: Jim walked in, eyes wide at my hair. I told him everything. His face softened,
+    and my heart swelled. Love’s worth any sacrifice.
+  in_story_time: Next morning
+  notes: null
+- entry_id: e-0006
+  publish_after: 60h
+  text: Jim gave me combs—beautiful, perfect. My heart ached with joy until he revealed
+    he sold his watch. We laughed, cried, and held each other. Love’s true gift.
+  in_story_time: Morning
+  notes: null

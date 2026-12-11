@@ -84,9 +84,8 @@ class ProjectPaths:
     ledger: Path
     generator_log: Path
     blogger_log: Path
-    cache_chapter_analysis: Path
-    cache_story_planning: Path
-    cache_blog_generation: Path
+    progress: Path
+    usage: Path
 
 
 def resolve_project_paths(project_dir: str | Path) -> ProjectPaths:
@@ -102,7 +101,11 @@ def resolve_project_paths(project_dir: str | Path) -> ProjectPaths:
         ledger=root / "publication-ledger.yaml",
         generator_log=root / "generator.log",
         blogger_log=root / "blogger.log",
-        cache_chapter_analysis=root / "cache-chapter-analysis.yaml",
-        cache_story_planning=root / "cache-story-planning.yaml",
-        cache_blog_generation=root / "cache-blog-generation.yaml",
+        progress=root / "generation-progress.yaml",
+        usage=root / "generation-usage.yaml",
     )
+
+
+def part_cache_path(root: Path, part: int, stage_name: str) -> Path:
+    """Cache file of one stage in one part, e.g. cache-part-001-chapter-analysis.yaml."""
+    return Path(root) / f"cache-part-{part:03d}-{stage_name.replace('_', '-')}.yaml"

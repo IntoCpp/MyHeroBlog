@@ -12,3 +12,15 @@ secrets.md
 # Runtime output
 *.log
 *.tmp
+
+# test_data is a whitelist: everything in it is ignored (run data, logs, caches, measurements,
+# the operator's own test projects) except the files listed below. To add a file to the
+# repository, add a "!" line for it here, or add it once with "git add -f".
+/test_data/**
+!/test_data/**/
+!/test_data/readme.md
+!/test_data/the_gift_of_the_magi/TheGiftOfTheMagi.txt
+!/test_data/the_gift_of_the_magi/chronicle.yaml
+!/test_data/the_gift_of_the_magi/generation-request.yaml
+!/test_data/the_gift_of_the_magi/project.yaml
+!/test_data/the three musketeers/the-three-musketeers.epub

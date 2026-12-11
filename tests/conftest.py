@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from microblogger.common.errors import GenerationError
 from microblogger.common.logging_setup import LOGGER_NAME
 from microblogger.generator.agent_runner import StageResult
-from microblogger.publishing.base import HealthResult, PublishResult
+from microblogger.publishing.base import HealthResult, PostListResult, PublishResult
 from microblogger.generator.stages import (
     BlogGeneration,
     ChapterAnalysis,
@@ -45,6 +45,18 @@ def project_dir(tmp_path: Path) -> Path:
     # left out in case someone copies a real project in.
     shutil.copytree(SAMPLE_PROJECT, destination, ignore=shutil.ignore_patterns("cache-*.yaml", "*.log"))
     return destination
+
+
+@pytest.fixture
+def story_dir(project_dir: Path) -> Path:
+    """The sample project before any generation: no chronicle.yaml, so the story has not started.
+
+    The sample folder ships with a chronicle (it is used by the Blogger tests). A generator test
+    that starts a story needs this variant, because mb-generate refuses a chronicle that has no
+    progress file.
+    """
+    (project_dir / "chronicle.yaml").unlink(missing_ok=True)
+    return project_dir
 
 
 @pytest.fixture
@@ -191,6 +203,8 @@ class FakePublisher:
     """Stands in for a platform. Returns scripted results in order, then successes.
 
     Each call to publish() records the text, so tests can check order and count.
+    account_posts is the account's list of posts: a successful publish adds to it, a successful
+    deletion removes from it, and list_post_ids() returns it (or list_result, when given).
     """
 
     def __init__(
@@ -198,24 +212,43 @@ class FakePublisher:
         results: list[PublishResult] | None = None,
         health: HealthResult | None = None,
         delete_results: list[PublishResult] | None = None,
+        account_posts: list[str] | None = None,
+        list_result: PostListResult | None = None,
     ) -> None:
         self.results = list(results or [])
         self.delete_results = list(delete_results or [])
+        self.account_posts = list(account_posts or [])
+        self.list_result = list_result
         self.published: list[str] = []
         self.deleted: list[str] = []
         self.health = health or HealthResult(ok=True, details=["fake publisher"])
 
     def publish(self, text: str) -> PublishResult:
         self.published.append(text)
-        if self.results:
-            return self.results.pop(0)
-        return PublishResult(ok=True, post_id=f"post-{len(self.published)}")
+        result = (
+            self.results.pop(0)
+            if self.results
+            else PublishResult(ok=True, post_id=f"post-{len(self.published)}")
+        )
+        if result.ok and result.post_id:
+            self.account_posts.append(result.post_id)
+        return result
 
     def delete_post(self, post_id: str) -> PublishResult:
         self.deleted.append(post_id)
-        if self.delete_results:
-            return self.delete_results.pop(0)
-        return PublishResult(ok=True, post_id=post_id)
+        result = (
+            self.delete_results.pop(0)
+            if self.delete_results
+            else PublishResult(ok=True, post_id=post_id)
+        )
+        if result.ok and post_id in self.account_posts:
+            self.account_posts.remove(post_id)
+        return result
+
+    def list_post_ids(self) -> PostListResult:
+        if self.list_result is not None:
+            return self.list_result
+        return PostListResult(ok=True, post_ids=list(self.account_posts))
 
     def healthcheck(self) -> HealthResult:
         return self.health

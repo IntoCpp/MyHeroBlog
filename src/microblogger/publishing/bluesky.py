@@ -19,9 +19,12 @@ from atproto.exceptions import (
 )
 
 from microblogger.common.logging_setup import REDACTED, mask_secrets
-from microblogger.publishing.base import HealthResult, PublishResult
+from microblogger.publishing.base import HealthResult, PostListResult, PublishResult
 
 __all__ = ["REDACTED", "BlueskyPublisher", "translate_error"]
+
+POST_COLLECTION = "app.bsky.feed.post"  # the record type of a post in the account's repository
+PAGE_SIZE = 100  # the largest page listRecords allows
 
 
 def translate_error(exc: BaseException, secrets: tuple[str, ...] = ()) -> PublishResult:
@@ -107,6 +110,33 @@ class BlueskyPublisher:
                 permanent=True,
             )
         return PublishResult(ok=True, post_id=post_id)
+
+    def list_post_ids(self) -> PostListResult:
+        """Every post record of this account (replies included), read page by page.
+
+        Reposts and likes are other record types and are not listed. Nothing is changed.
+        """
+        try:
+            client = self._ensure_login()
+            post_ids: list[str] = []
+            cursor = None
+            while True:
+                params = {"repo": client.me.did, "collection": POST_COLLECTION, "limit": PAGE_SIZE}
+                if cursor:
+                    params["cursor"] = cursor
+                page = client.com.atproto.repo.list_records(params)
+                post_ids.extend(record.uri for record in page.records)
+                cursor = page.cursor
+                if not cursor or not page.records:
+                    return PostListResult(ok=True, post_ids=post_ids)
+        except Exception as exc:
+            failed = translate_error(exc, self._secrets)
+            return PostListResult(
+                ok=False,
+                error_code=failed.error_code,
+                error_message=failed.error_message,
+                permanent=failed.permanent,
+            )
 
     def healthcheck(self) -> HealthResult:
         """Log in and read the profile. Posts nothing (BL-25, CLI-4). Never returns the password."""

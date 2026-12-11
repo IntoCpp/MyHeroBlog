@@ -172,22 +172,44 @@ def test_permanent_failure_is_not_retried_and_stops_the_run(project_dir, make_pu
     assert ledger.get("e-0002").status == "unpublished"
 
 
-def test_later_run_refuses_to_retry_a_permanent_failure(project_dir, make_publisher, make_clock):
+def test_later_run_refuses_to_retry_a_permanent_failure(
+    project_dir, make_publisher, make_clock, caplog
+):
     """Checks that a permanent failure saved by an earlier run blocks the next run.
 
-    Setup: the ledger records e-0001 as permanently failed. Expected: EXIT_FAILED, nothing posted.
-    If it fails: run_publish() no longer checks error_permanent at the start of a run. The
-    operator must fix the cause and reset the status by hand (see the log message).
+    Setup: the ledger records e-0001 as permanently failed. Expected: EXIT_FAILED, nothing
+    posted, and the log names the ledger file and says the error must be reset.
+    If it fails: run_publish() no longer checks error_permanent at the start of a run, or the
+    message no longer tells the operator which file to reset.
     """
     _, ledger = _load(project_dir)
     ledger.mark_failed("e-0001", "rejected: content too long", permanent=True, attempts=1)
     ledger.save()
     publisher = make_publisher()
 
-    code = _run(project_dir, publisher, make_clock(ORIGIN), [])
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        code = _run(project_dir, publisher, make_clock(ORIGIN), [])
 
     assert code == EXIT_FAILED
     assert publisher.published == []
+    assert f"ledger {ledger.path} and must be reset" in caplog.text
+
+
+def test_a_new_permanent_failure_names_the_ledger_to_reset(
+    project_dir, make_publisher, make_clock, caplog
+):
+    """Checks that the run that records a permanent failure says where to reset it.
+
+    Expected: the log names the ledger file and says the error must be reset.
+    If it fails: run_publish() lost the follow-up message after mark_failed().
+    """
+    publisher = make_publisher([PERMANENT])
+
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        _run(project_dir, publisher, make_clock(ORIGIN), [])
+
+    _, ledger = _load(project_dir)
+    assert f"ledger {ledger.path} and must be reset" in caplog.text
 
 
 def test_later_run_retries_a_transient_failure_first(project_dir, make_publisher, make_clock):

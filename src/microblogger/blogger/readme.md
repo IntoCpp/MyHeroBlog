@@ -47,6 +47,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 - **Saves after each outcome (BL-7).** A crash loses at most the post in flight.
 - **Dry run.** Uses the same chronicle checks, lists every entry, and writes nothing. It does not create a ledger.
 - **Reset (BL-27 to BL-29).** Needs `--yes`. Sets every entry to `unpublished` and the time adjustment to `0s`. The chronicle is read only to check the story id, and it is never changed.
+- **Auto-continue (optional, off by default).** A publish run with `auto_continue: true` in `project.yaml` first counts the chronicle entries the ledger does not record as published. If the count is below `continue_when_unpublished_below` (default 5), it runs one `mb-generate` part (`generator/pipeline.py`) and then publishes from the updated chronicle. It is never run in a dry run. A failure of that part is logged as `auto-continue failed` and publishing goes on. Its AI calls are counted in `generation-usage.yaml` like any other run.
 
 ## Status
 
@@ -70,7 +71,7 @@ mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --delete-posts --yes | --rese
 | `-v`, `--verbose` | verbose output (CLI-3) |
 | `--dry-run` | accelerated dry run: no timeline, no waiting, nothing published or written; the would-be posts are shown (BL-31, CLI-8) |
 | `--testconn` | check credentials and connectivity; no chronicle needed; no ledger change (CLI-4) |
-| `--delete-posts` | delete from the platform the post of every ledger entry that still has one, in ledger order; each deletion is recorded (`deleted_at`) and saved at once. Stops at a rate-limit error (exit 1): the service counts a deletion as a third of a post, so the operator runs it again the next day. Refused when `dry_run: true`. |
+| `--delete-posts` | delete **every post of the account**, to start the story again. The account's list of posts (`Publisher.list_post_ids`) decides what is deleted, not the ledger: a post removed by hand does not stop the run, and a post the ledger does not know is deleted too. A deleted post that belongs to a ledger entry is recorded (`deleted_at`) and saved at once; when the account is empty, the entries whose post was already gone are marked as well. Stops at a rate-limit error (exit 1): the service counts a deletion as a third of a post, so the operator runs it again the next day. If the account cannot be listed, nothing is deleted (exit 1). Refused when `dry_run: true`. Use it only with an account that holds nothing but the story. |
 | `--reset-ledger` | restore every ledger entry to `unpublished` and `time_adjustment` to `0s` (BL-27). Refused (exit 1) while an entry still has a post that is not deleted, because the reset forgets the post IDs and the next publish would post again. |
 | `--yes` | required with `--reset-ledger` and with `--delete-posts` (BL-29, CLI-5) |
 
@@ -154,8 +155,10 @@ After a failed entry, the run stops (BL-17). The ledger records the failure with
 Retry rule for a later run, checked before anything is posted:
 
 - `failed` with `error_permanent: false` (transient): the entry is retried first, as an ordinary entry.
-- `failed` with `error_permanent: true`: the run posts nothing, logs the entry and the stored error, and exits 1. Nothing else is published, so the order is kept (BL-15, §7.4).
-- To retry a permanent failure, the operator fixes the cause (content or configuration), then sets that entry's `status` back to `unpublished` in `publication-ledger.yaml`. The next run clears `error_permanent` when the entry is published.
+- `failed` with `error_permanent: true`: the run posts nothing, logs the entry, the stored error and the path of the ledger file that must be reset, and exits 1. Nothing else is published, so the order is kept (BL-15, §7.4). `mb-blog` never asks a question here, because it may run from a scheduler with nobody at the console.
+- To retry a permanent failure, the operator fixes the cause (content or configuration), then sets that entry's `status` back to `unpublished` in `publication-ledger.yaml`. The next run clears `error_permanent` when the entry is published. `scripts/publish_until_done.py` offers to do this reset at start (`LedgerFile.clear_failure`).
+
+The run that records a failure also logs the ledger path: for a permanent failure it says that the entry must be reset there; for a transient one, that the next run retries it first.
 
 Exit code 1 is returned when the run ends with any `failed` entry (ERR-4).
 

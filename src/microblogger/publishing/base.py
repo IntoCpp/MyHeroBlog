@@ -18,6 +18,17 @@ class PublishResult:
 
 
 @dataclass(frozen=True)
+class PostListResult:
+    """The posts of the account, as platform post ids (on Bluesky, AT URIs)."""
+
+    ok: bool
+    post_ids: list[str] = field(default_factory=list)
+    error_code: str | None = None
+    error_message: str | None = None
+    permanent: bool = False
+
+
+@dataclass(frozen=True)
 class HealthResult:
     ok: bool
     details: list[str] = field(default_factory=list)  # redacted lines for --testconn
@@ -27,5 +38,7 @@ class Publisher(Protocol):
     def publish(self, text: str) -> PublishResult: ...
 
     def delete_post(self, post_id: str) -> PublishResult: ...
+
+    def list_post_ids(self) -> PostListResult: ...
 
     def healthcheck(self) -> HealthResult: ...

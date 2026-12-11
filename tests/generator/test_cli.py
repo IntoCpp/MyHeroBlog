@@ -13,11 +13,11 @@ def no_real_dotenv(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
-def _log(project_dir) -> str:
-    return (project_dir / "generator.log").read_text(encoding="utf-8")
+def _log(story_dir) -> str:
+    return (story_dir / "generator.log").read_text(encoding="utf-8")
 
 
-def test_successful_run_returns_zero_and_writes_chronicle(project_dir, make_runner, capsys):
+def test_successful_run_returns_zero_and_writes_chronicle(story_dir, make_runner, capsys):
     """Checks the basic success path of mb-generate.
 
     Expected: exit code 0, chronicle.yaml written, "chronicle written: 3 entries" in the log and
@@ -26,11 +26,11 @@ def test_successful_run_returns_zero_and_writes_chronicle(project_dir, make_runn
     """
     runner = make_runner()
 
-    code = main([str(project_dir)], runner=runner)
+    code = main([str(story_dir)], runner=runner)
 
     assert code == 0
-    assert (project_dir / "chronicle.yaml").is_file()
-    assert "chronicle written: 3 entries" in _log(project_dir)
+    assert (story_dir / "chronicle.yaml").is_file()
+    assert "chronicle written: 3 entries" in _log(story_dir)
     assert "chronicle written" in capsys.readouterr().out
 
 
@@ -74,74 +74,74 @@ def test_no_arguments_is_a_usage_error(capsys):
     assert excinfo.value.code == 2
 
 
-def test_without_cache_and_without_api_key_the_run_stops_with_a_clear_message(project_dir):
+def test_without_cache_and_without_api_key_the_run_stops_with_a_clear_message(story_dir):
     """Checks the first-run case: no caches and no API key. The run must stop before any AI call
     and say what to do.
 
     Expected: exit code 1, the log names the stage that needs AI and the missing OPENAI_API_KEY.
     If it fails: the run goes ahead without a key, or the message does not help the operator.
     """
-    code = main([str(project_dir)])
+    code = main([str(story_dir)])
 
     assert code == 1
-    log = _log(project_dir)
+    log = _log(story_dir)
     assert "needs an AI call" in log
     assert "OPENAI_API_KEY is not set" in log
 
 
-def test_cached_stages_run_without_ai(project_dir, make_runner):
+def test_cached_stages_run_without_ai(story_dir, make_runner):
     """Checks that after one successful run, a second run uses the caches and needs no AI key.
 
-    Expected: exit code 0 and "cache hit" in the log.
-    If it fails: the second run tries to call the AI even though the caches exist.
+    Expected: exit code 0 and the completion notice in the log.
+    If it fails: the second run tries to call the AI even though the story is finished.
     """
-    assert main([str(project_dir)], runner=make_runner()) == 0
+    assert main([str(story_dir)], runner=make_runner()) == 0
 
-    code = main([str(project_dir)])
+    code = main([str(story_dir)])
 
     assert code == 0
-    assert "cache hit" in _log(project_dir)
+    assert "the story is complete" in _log(story_dir)
 
 
-def test_log_has_a_run_header_and_a_start_line_for_each_stage(project_dir, make_runner):
+def test_log_has_a_run_header_and_a_start_line_for_each_stage(story_dir, make_runner):
     """Checks the log layout that helps the operator find each run and each stage.
 
-    Expected: the run header "mb-generate started" is present, and a "--- stage N of 3: <name>
-    started ---" line for each stage.
+    Expected: the run header "mb-generate started" is present, and a "--- part 1, stage N of 3:
+    <name> started ---" line for each stage.
     If it fails: log_run_start() or the stage markers in the pipeline changed, which breaks
     the operator's way of reading generator.log.
     """
-    main([str(project_dir)], runner=make_runner())
+    main([str(story_dir)], runner=make_runner())
 
-    log = _log(project_dir)
+    log = _log(story_dir)
     assert "mb-generate started: generate chronicle" in log
     for number, name in enumerate(["chapter_analysis", "story_planning", "blog_generation"], start=1):
-        assert f"--- stage {number} of 3: {name} started ---" in log
+        assert f"--- part 1, stage {number} of 3: {name} started ---" in log
 
 
-def test_verbose_flag_adds_debug_details(project_dir, make_runner):
+def test_verbose_flag_adds_debug_details(story_dir, make_runner):
     """Checks that -v adds the prompt-file debug line to generator.log.
 
     Expected: "prompt chapter_analysis.md" is in the log.
     If it fails: the -v flag is not reaching the logger, or the debug line was removed.
     """
-    main([str(project_dir), "-v"], runner=make_runner())
+    main([str(story_dir), "-v"], runner=make_runner())
 
-    assert "prompt chapter_analysis.md" in _log(project_dir)
+    assert "prompt chapter_analysis.md" in _log(story_dir)
 
 
-def test_debug_details_are_hidden_without_verbose(project_dir, make_runner):
+def test_debug_details_are_hidden_without_verbose(story_dir, make_runner):
     """Checks the other side of the -v rule: without -v, the debug line is not written.
 
     Expected: "prompt chapter_analysis.md" is absent from the log.
     If it fails: debug output appears on every run, which clutters the log.
     """
-    main([str(project_dir)], runner=make_runner())
+    main([str(story_dir)], runner=make_runner())
 
-    assert "prompt chapter_analysis.md" not in _log(project_dir)
+    assert "prompt chapter_analysis.md" not in _log(story_dir)
 
 
-def test_unexpected_error_is_logged_with_traceback_and_returns_one(project_dir, capsys):
+def test_unexpected_error_is_logged_with_traceback_and_returns_one(story_dir, capsys):
     """Checks the safety net: an error that is not one of ours (here RuntimeError) is still
     logged with its traceback and returns exit code 1 instead of crashing.
 
@@ -152,15 +152,15 @@ def test_unexpected_error_is_logged_with_traceback_and_returns_one(project_dir, 
         def run_stage(self, spec, user_input, model):
             raise RuntimeError("boom")
 
-    code = main([str(project_dir)], runner=BrokenRunner())
+    code = main([str(story_dir)], runner=BrokenRunner())
 
     assert code == 1
-    log = _log(project_dir)
+    log = _log(story_dir)
     assert "unexpected error in the Story Generator" in log
     assert "RuntimeError: boom" in log
 
 
-def test_secret_values_are_masked_in_console_and_log(project_dir, monkeypatch, capsys):
+def test_secret_values_are_masked_in_console_and_log(story_dir, monkeypatch, capsys):
     """Checks that a secret from the environment that shows up in an error message is masked in
     both the console and the log (BL-26).
 
@@ -174,15 +174,15 @@ def test_secret_values_are_masked_in_console_and_log(project_dir, monkeypatch, c
         def run_stage(self, spec, user_input, model):
             raise GenerationError(f"the provider echoed {SECRET}")
 
-    code = main([str(project_dir)], runner=LeakyRunner())
+    code = main([str(story_dir)], runner=LeakyRunner())
 
     assert code == 1
-    assert SECRET not in _log(project_dir)
+    assert SECRET not in _log(story_dir)
     assert SECRET not in capsys.readouterr().out
-    assert "***" in _log(project_dir)
+    assert "***" in _log(story_dir)
 
 
-def test_short_environment_values_are_not_used_for_masking(project_dir, monkeypatch, make_runner):
+def test_short_environment_values_are_not_used_for_masking(story_dir, monkeypatch, make_runner):
     """Checks that a short secret-like value (3 characters) is not used for masking, so ordinary
     text in the logs is not replaced by "***".
 
@@ -191,10 +191,10 @@ def test_short_environment_values_are_not_used_for_masking(project_dir, monkeypa
     """
     monkeypatch.setenv("SOME_TOKEN", "abc")
 
-    main([str(project_dir)], runner=make_runner())
+    main([str(story_dir)], runner=make_runner())
 
-    assert "chronicle written" in _log(project_dir)
-    assert "***" not in _log(project_dir)
+    assert "chronicle written" in _log(story_dir)
+    assert "***" not in _log(story_dir)
 
 
 def test_help_shows_usage_and_exits_zero(capsys):
