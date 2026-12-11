@@ -124,7 +124,7 @@ uv run mb-blog --help
 | `mb-blog PROJECT_DIR` | Publishes the posts that are due now, in order, and records each one in `publication-ledger.yaml`. Stops at the first failure. If nothing is due, it says so. With `publishing.dry_run: true` in `project.yaml`, it behaves as `--dry-run`. |
 | `--dry-run` | Lists every post in order, immediately. Publishes nothing and writes nothing. |
 | `--testconn` | Logs in to the account and reads the profile. Posts nothing. Prints the handle, never the password. |
-| `--delete-posts --yes` | Deletes from Bluesky every post recorded in the ledger. Bluesky limits deletions; if it stops on a rate limit (exit 1), run it again the next day. |
+| `--delete-posts --yes` | Deletes **every post of the Bluesky account**, so the story can start again. Posts already deleted by hand do not stop it, and posts the ledger does not know are deleted too. Use it only with an account that holds nothing but the story. Bluesky limits deletions; if it stops on a rate limit (exit 1), run it again the next day. |
 | `--reset-ledger --yes` | Marks every entry as unpublished again. Refused while posts are still on Bluesky: run `--delete-posts --yes` first. |
 | `-v`, `--verbose` | Adds debug lines to the console and to `blogger.log`. |
 
@@ -207,7 +207,7 @@ Provider dashboard snapshots, as reported by the operator. The usage log in each
 | --- | --- |
 | [requirements.md](requirements.md) | The specification. When this README and `requirements.md` disagree, `requirements.md` applies. |
 | [design.md](design.md) | The design overview: principles, technology, repository layout, data flow, error handling, secrets, decisions. |
-| [work-plan.md](work-plan.md) | The work that is left (open items). Deleted when empty. |
+| [test-manual-by-operator.md](test-manual-by-operator.md) | The manual acceptance runs the operator still has to do and record. Deleted when empty. |
 | [bluesky_how.md](bluesky_how.md) | How to create the Bluesky account and app password. |
 | `.env.example` | The names of the environment variables. Copy it to `.env`. |
 | `secrets.md` | Optional local record of accounts. Git-ignored; never commit it. |
@@ -275,7 +275,7 @@ Each line `DRY RUN would publish e-0001: ...` shows what a real run would post. 
 2. Update the documentation in the same change as the code it describes (see `.claude/rules/project-documentation.md`).
 3. Prefer simple, maintainable solutions over new abstractions or dependencies.
 4. Features listed under [Future possibilities](#future-possibilities) are not built without the operator's approval. A new feature starts with requirements and design, then code.
-5. Record approved adjustments and new features as items in `work-plan.md` (create it again if it was deleted).
+5. Record approved adjustments and new features as items in a `work-plan.md` file at the root (create it when needed, delete it when empty).
 
 ---
 

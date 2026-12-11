@@ -8,6 +8,7 @@ import pytest
 from microblogger.common.errors import GenerationError, ValidationError
 from microblogger.common.files import load_yaml, save_yaml_atomic
 from microblogger.common.models import Chronicle, GenerationProgress
+from microblogger.generator import pipeline
 from microblogger.generator.pipeline import run_generator
 
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
@@ -326,6 +327,108 @@ def test_missing_chronicle_with_recorded_parts_is_refused(story_dir, make_runner
     with pytest.raises(GenerationError, match="chronicle.yaml is missing"):
         _run(story_dir, runner)
     assert runner.calls == []
+
+
+def _crash_before_progress_is_saved(monkeypatch, project_dir, runner):
+    """Run one part, but fail the progress write, as a crash right after the chronicle write."""
+
+    real_save = pipeline.save_yaml_atomic
+
+    def save(path, model):
+        if path.name == "generation-progress.yaml":
+            raise RuntimeError("simulated crash")
+        real_save(path, model)
+
+    monkeypatch.setattr(pipeline, "save_yaml_atomic", save)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        _run(project_dir, runner)
+    monkeypatch.setattr(pipeline, "save_yaml_atomic", real_save)
+
+
+def test_part_written_but_not_recorded_is_made_again_from_its_caches(
+    story_dir, make_runner, monkeypatch
+):
+    """Checks the crash window between the chronicle write and the progress write (design §9).
+
+    Setup: part 1 runs normally; part 2 writes the chronicle, then "crashes" before the progress
+    is saved. Expected: the next run removes part 2 from the chronicle, makes it again from its
+    caches with no AI call, and the chronicle then has the same entries as a run without a crash
+    (no part appended twice). The progress file records 2 parts.
+    If it fails: the startup check no longer reads generator.last_part, and part 2 is appended a
+    second time.
+    """
+    _small_parts(story_dir)
+    _run(story_dir, make_runner())
+    _crash_before_progress_is_saved(monkeypatch, story_dir, make_runner())
+    assert _chronicle(story_dir).generator["last_part"]["part"] == 2
+    assert len(_progress(story_dir).parts) == 1
+
+    after_crash = make_runner()
+    _run(story_dir, after_crash)
+
+    assert after_crash.calls == []
+    progress = _progress(story_dir)
+    assert len(progress.parts) == 2
+    chronicle = _chronicle(story_dir)
+    ids = [entry.entry_id for entry in chronicle.entries]
+    assert len(ids) == len(set(ids)) == 6
+    assert chronicle.generator["last_part"] == {"part": 2, "first_entry": "e-0004"}
+    assert chronicle.generator["notes"].count("part 2:") == 1
+
+
+def test_first_part_written_but_not_recorded_is_made_again(story_dir, make_runner, monkeypatch):
+    """Checks the crash window on the first part, when there is no progress file at all.
+
+    Expected: the next run does not refuse the folder ("records no part"); it removes the
+    chronicle, makes part 1 again from its caches with no AI call, and records it.
+    If it fails: the operator would have to move chronicle.yaml aside by hand after a crash.
+    """
+    _small_parts(story_dir)
+    _crash_before_progress_is_saved(monkeypatch, story_dir, make_runner())
+    assert not (story_dir / "generation-progress.yaml").exists()
+
+    after_crash = make_runner()
+    _run(story_dir, after_crash)
+
+    assert after_crash.calls == []
+    assert len(_progress(story_dir).parts) == 1
+    assert [e.entry_id for e in _chronicle(story_dir).entries] == ["e-0001", "e-0002", "e-0003"]
+
+
+def test_chronicle_ahead_by_more_than_one_part_is_refused(story_dir, make_runner):
+    """Checks that a chronicle and a progress file from different moments are not repaired.
+
+    Setup: the chronicle says it ends with part 3, the progress file records 1 part.
+    Expected: GenerationError naming both counts, and no AI call.
+    If it fails: the repair would guess and cut entries that may be the operator's.
+    """
+    _small_parts(story_dir)
+    _run(story_dir, make_runner())
+    chronicle = _chronicle(story_dir)
+    chronicle.generator["last_part"]["part"] = 3
+    save_yaml_atomic(story_dir / "chronicle.yaml", chronicle)
+
+    runner = make_runner()
+    with pytest.raises(GenerationError, match="ends with part 3, but .* records 1 part"):
+        _run(story_dir, runner)
+    assert runner.calls == []
+
+
+def test_redo_from_keeps_the_last_part_record_of_the_chronicle(story_dir, make_runner):
+    """Checks that --redo-from 2 leaves the chronicle saying it ends with part 1.
+
+    Expected: after the rewind (with the run of part 2 refused by a stage failure, so nothing is
+    appended), generator.last_part is part 1 from e-0001.
+    If it fails: the next run would take the cut chronicle for a crash and refuse or repair it.
+    """
+    _small_parts(story_dir)
+    _run_to_the_end(story_dir, make_runner)
+
+    with pytest.raises(GenerationError):
+        _run(story_dir, make_runner(fail_on="chapter_analysis"), redo_from=2)
+
+    assert _chronicle(story_dir).generator["last_part"] == {"part": 1, "first_entry": "e-0001"}
+    assert len(_progress(story_dir).parts) == 1
 
 
 def _set_start_marker(story_dir, marker):

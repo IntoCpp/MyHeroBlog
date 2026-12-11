@@ -27,7 +27,8 @@ cli.main
        -> common.files (paths, request)  -> common.source (source text)
        -> progress: load generation-progress.yaml (or start), check story id and source hash
        -> [redo_from] rewind: delete caches of later parts, cut chronicle, rewind offset
-       -> guards: chronicle and progress agree; model and prompt unchanged (unless allowed)
+       -> guards: chronicle and progress agree (or repair a part the progress missed);
+                  model and prompt unchanged (unless allowed)
        -> batching.next_part_end -> the part's source text
        -> chronicle.yaml re-read and format-checked (before any AI call)
        -> for stage in stages.STAGES:
@@ -83,7 +84,9 @@ load + validate generation-request.yaml          (SG-1)
 read source document (.txt or .epub)             (SG-2, §5.5)
 load generation-progress.yaml, or start one      (refuse another story id or a changed source hash)
 [--redo-from N]: rewind to part N                (delete caches of parts >= N, cut chronicle, offset)
-refuse if chronicle.yaml and progress disagree   (chronicle without progress, or progress without chronicle)
+check chronicle.yaml against the progress       (generator.last_part one part ahead: cut that part,
+                                                 it is made again from its caches; other differences,
+                                                 or progress without chronicle: refuse)
 if the source is used up: mark complete, print the notice, exit 0 (no AI call)
 refuse a changed model or prompt unless allowed  (mixed-settings guard)
 existing = validate chronicle.yaml if it exists  (before any AI call; hand edits are kept)
@@ -104,7 +107,7 @@ save chronicle.yaml atomically                   (SG-10, SG-11, ERR-3)
 save generation-progress.yaml atomically         (offset, part record, rolling state)
 ```
 
-The chronicle is written only after all stages and all checks of the part succeed. A failure at any stage leaves the chronicle untouched (ERR-3). Cache files of earlier successful stages are kept, so a re-run resumes from the failed stage. The chronicle is written before the progress file: if a crash falls between the two writes, the next run would repeat that part; the log names the part, and the operator checks the end of the chronicle.
+The chronicle is written only after all stages and all checks of the part succeed. A failure at any stage leaves the chronicle untouched (ERR-3). Cache files of earlier successful stages are kept, so a re-run resumes from the failed stage. The chronicle is written before the progress file. If a crash falls between the two writes, the chronicle holds a part that the progress file does not record. The chronicle's `generator.last_part` (§5.7) shows it: the next run removes that part from the chronicle (from its first entry on, with its notes line), logs a warning, and makes the part again from its caches at no AI cost. The part is never appended twice. When the chronicle is ahead by more than one part, or behind, the run stops and names both counts; `--redo-from N` is the way out. A chronicle made before `last_part` existed gets the record with its next part.
 
 ### 5.3 Stages (`generator/stages.py`)
 
@@ -176,7 +179,7 @@ Checks the model does not perform reliably (for example the exact count of posts
 
 ### 5.7 Chronicle output
 
-`chronicle_builder.py` builds the `Chronicle` model from the request metadata and the stage-3 payload. It sets `generated_at` to the current UTC time, copies `content.language` and `max_post_length`, and sets `generator.notes`. The Blogger ignores `notes`, `in_story_time`, and `generator` (§7.2).
+`chronicle_builder.py` builds the `Chronicle` model from the request metadata and the stage-3 payload. It sets `generated_at` to the current UTC time, copies `content.language` and `max_post_length`, and sets `generator.notes` (one `part N:` line per part) and `generator.last_part` (`part`: the number of the last part in the chronicle; `first_entry`: the id of its first entry, or null if it added none). `--redo-from` rewrites both when it cuts the chronicle. The Blogger ignores `notes`, `in_story_time`, and `generator` (§7.2).
 
 ---
 

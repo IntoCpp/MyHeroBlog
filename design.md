@@ -86,13 +86,13 @@ Dependencies: openai-agents, atproto, pydantic, pyyaml, ebooklib, python-dotenv.
 README.md                        # user manual, maintenance, project documents
 design.md                        # this file
 requirements.md                  # Phase 1 specification
-work-plan.md                     # open items only; deleted when empty
+test-manual-by-operator.md       # manual acceptance runs left to do; deleted when empty
 bluesky_how.md                   # how to create the Bluesky account
 design-data-flow.svg             # diagram linked from §1 and §8
 pyproject.toml
 uv.lock
 .env.example                     # names of the environment variables; copy to .env
-.gitignore                       # *.log, .env, secrets files, run files (see §10)
+.gitignore                       # *.log, .env, secrets files; test_data/ as a whitelist (see §10)
 prompts/
   chapter_analysis.md            # stage 1 prompt (SG-24)
   story_planning.md              # stage 2 prompt
@@ -186,7 +186,7 @@ Cache, progress and usage files are read only by the Generator. The Blogger igno
 **Known limits after a crash** (for example a PC reboot):
 
 - A crash after the platform accepted a post but before the ledger was saved leaves the entry unpublished, so it is posted again on the next run. The same happens if a post succeeds but its reply is lost and the retry posts it again.
-- A crash in `mb-generate` after `chronicle.yaml` is written but before `generation-progress.yaml` is saved makes the next run append the same part again (from its caches, at no AI cost). The startup check compares only whether the two files exist.
+- A crash in `mb-generate` after `chronicle.yaml` is written but before `generation-progress.yaml` is saved is repaired by the next run. The chronicle records its last part (`generator.last_part`: part number and first entry id). When it is one part ahead of the progress file, the next run removes that part from the chronicle and makes it again from its caches, at no AI cost; it logs a warning. Any other difference between the two files stops the run. A chronicle made before this record existed is checked only for whether the story has started.
 
 ---
 
@@ -196,7 +196,7 @@ Cache, progress and usage files are read only by the Generator. The Blogger igno
 - `.env` is loaded from the working directory; variables already set in the environment win. `.env.example` lists the names.
 - `ProjectConfig` loading never logs the values. The `RedactingFilter` masks the values of the configured variables in every log record.
 - `--testconn` prints only the handle and redacted summaries.
-- `.gitignore` covers `*.log`, `.env`, `secrets.*`, and any local secrets file. `test_data/` contains only fixture YAML and source files with no credentials (BL-22, BL-23, acceptance 9). `tests/test_secrets.py` checks this.
+- `.gitignore` covers `*.log`, `.env`, `secrets.*`, and any local secrets file. In `test_data/` it ignores everything except the files it lists, so run output and the operator's own test projects are never committed. `test_data/` contains only fixture YAML and source files with no credentials (BL-22, BL-23, acceptance 9). `tests/test_secrets.py` checks this.
 - The OpenAI API key is read from the environment by the Agents SDK. The Generator never prints it.
 
 ---

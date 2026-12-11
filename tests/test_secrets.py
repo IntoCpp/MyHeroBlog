@@ -21,7 +21,7 @@ SCANNED_FILES = [
     "bluesky_how.md",
     "requirements.md",
     "design.md",
-    "work-plan.md",
+    "test-manual-by-operator.md",
 ]
 SCANNED_GLOBS = ["tests/fixtures/**/*"]  # test_data is not read by the tests (see tests/readme.md)
 

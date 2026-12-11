@@ -7,7 +7,7 @@ calls a platform.
 import logging
 
 from microblogger.common.logging_setup import LOGGER_NAME
-from microblogger.publishing.base import HealthResult, PublishResult
+from microblogger.publishing.base import HealthResult, PostListResult, PublishResult
 
 log = logging.getLogger(f"{LOGGER_NAME}.blogger")
 
@@ -25,6 +25,9 @@ class DryRunPublisher:
     def delete_post(self, post_id: str) -> PublishResult:
         log.info("DRY RUN would delete post: %s", post_id)
         return PublishResult(ok=True, post_id=post_id)
+
+    def list_post_ids(self) -> PostListResult:
+        return PostListResult(ok=True)
 
     def healthcheck(self) -> HealthResult:
         return HealthResult(ok=True, details=["dry run: no connection is made"])

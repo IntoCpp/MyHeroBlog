@@ -4,7 +4,7 @@ Usage:
   mb-blog PROJECT_DIR [-v]                      publish due entries (or a dry run, if
                                                 project.yaml says so)
   mb-blog PROJECT_DIR [-v] --dry-run            list the posts in order, publish nothing
-  mb-blog PROJECT_DIR [-v] --delete-posts --yes delete the platform posts of the ledger
+  mb-blog PROJECT_DIR [-v] --delete-posts --yes delete every post of the account
   mb-blog PROJECT_DIR [-v] --reset-ledger --yes restore the ledger to a first-run state
                                                 (refused while posts are not deleted)
   mb-blog PROJECT_DIR [-v] --testconn           log in, read the profile, post nothing
@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument(
         "--delete-posts",
         action="store_true",
-        help="delete from the platform every post recorded in the ledger (needs --yes)",
+        help="delete every post of the account, to start the story again (needs --yes)",
     )
     modes.add_argument(
         "--reset-ledger",
@@ -174,7 +174,7 @@ def _reset(paths: ProjectPaths) -> int:
 
 
 def _delete(paths: ProjectPaths, publisher: Publisher | None) -> int:
-    """Delete the platform posts recorded in the ledger. Needs the real account (not a dry run)."""
+    """Delete every post of the account, and record it in the ledger. Not in a dry run."""
     config = load_project_config(paths)
     if config.publishing.dry_run:
         raise ConfigError(
@@ -183,9 +183,6 @@ def _delete(paths: ProjectPaths, publisher: Publisher | None) -> int:
         )
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
-    if ledger.undeleted_post_ids() == []:
-        logging.getLogger(LOGGER_NAME).info("no posts to delete")
-        return 0
     publisher = publisher or _real_publisher(config)
     return run_delete(ledger, publisher)
 

@@ -78,6 +78,16 @@ class LedgerFile:
             error_permanent=permanent,
         )
 
+    def clear_failure(self, entry_id: str) -> None:
+        """Set a failed entry back to unpublished, so the next run posts it again.
+
+        The attempt count is kept as a record; the stored error is cleared. The operator calls
+        this (through publish_until_done.py) after fixing the cause of a permanent failure.
+        """
+        self.ledger.entries[entry_id] = self.get(entry_id).model_copy(
+            update={"status": "unpublished", "last_error": None, "error_permanent": False}
+        )
+
     def mark_deleted(self, entry_id: str, deleted_at: datetime) -> None:
         """Record that --delete-posts removed this entry's post. The entry stays published."""
         self.ledger.entries[entry_id] = self.get(entry_id).model_copy(

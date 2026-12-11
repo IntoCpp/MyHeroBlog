@@ -144,6 +144,30 @@ def test_mark_published_clears_the_last_error(tmp_path):
     assert state.attempts == 2
 
 
+def test_clear_failure_sets_unpublished_and_keeps_attempts(tmp_path):
+    """Checks the reset of one permanently failed entry (offered by publish_until_done.py).
+
+    Expected: after clear_failure and save, the entry is unpublished with no error and
+    error_permanent False; its attempt count (2) is kept; other entries are untouched.
+    If it fails: clear_failure() leaves the entry blocked or drops its history.
+    """
+    path = tmp_path / "publication-ledger.yaml"
+    ledger = LedgerFile.load_or_create(path, "story-1")
+    ledger.mark_published("e-0001", "bluesky", "at://post/1", PUBLISHED_AT, attempts=1)
+    ledger.mark_failed("e-0002", "auth: 401 invalid password", permanent=True, attempts=2)
+
+    ledger.clear_failure("e-0002")
+    ledger.save()
+
+    saved = load_yaml(path, Ledger)
+    state = saved.entries["e-0002"]
+    assert state.status == "unpublished"
+    assert state.last_error is None
+    assert state.error_permanent is False
+    assert state.attempts == 2
+    assert saved.entries["e-0001"].status == "published"
+
+
 def test_negative_time_adjustment_is_refused(tmp_path):
     """Checks that a negative lateness is rejected, since it would mean a clock problem.
 

@@ -6,6 +6,9 @@ failure that needs the operator, or a problem that the next run would repeat (fo
 missing credentials). Every run uses the normal publish path, so the ledger and the retry rules
 apply as usual.
 
+At start, if the next entry has a permanent failure from an earlier run, it asks the operator
+to stop (and reset the ledger by hand) or to reset that entry now and continue.
+
 Usage (from the project folder that contains pyproject.toml):
     uv run python scripts/publish_until_done.py PROJECT_DIR [--interval SECONDS]
 """
@@ -82,25 +85,82 @@ def _check_real_run(project_dir: Path) -> None:
         )
 
 
-def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep) -> int:
+def _is_blocked(state) -> bool:
+    """True when the entry failed permanently: no run posts it until the ledger is reset."""
+    return state.status == "failed" and state.error_permanent
+
+
+def _print_blocked(project_dir: Path, entry, state) -> None:
+    ledger_path = resolve_project_paths(project_dir).ledger
+    print(
+        f"Entry {entry.entry_id} failed permanently ({state.last_error}).\n"
+        f"The error is in the ledger {ledger_path} and must be reset."
+    )
+
+
+def _ask_stop_or_reset(ask=input) -> str:
+    """Ask the operator once; return "S" or "R". No answer (end of input) counts as stop."""
+    while True:
+        try:
+            answer = ask(
+                "A previous error was detected. Do you want to: [S]top the operation "
+                "(please do a manual reset) or [R]eset the file now (by this script) and "
+                "continue? [S/R] "
+            )
+        except EOFError:
+            return "S"
+        answer = answer.strip().upper()
+        if answer in ("S", "R"):
+            return answer
+        print("Please type S or R.")
+
+
+def _reset_entry(project_dir: Path, entry_id: str) -> None:
+    paths = resolve_project_paths(project_dir)
+    chronicle = load_yaml(paths.chronicle, Chronicle)
+    ledger = LedgerFile.load(paths.ledger, chronicle.story.id)
+    ledger.clear_failure(entry_id)
+    ledger.save()
+    print(f"Entry {entry_id} is reset to unpublished in {paths.ledger}. Continuing.")
+
+
+def _check_previous_error(project_dir: Path, ask=input) -> bool:
+    """Start-up check. Returns True when the run may go on, False when the operator stops it."""
+    entry, state = _ledger_state(project_dir)
+    if entry is None or not _is_blocked(state):
+        return True
+    _print_blocked(project_dir, entry, state)
+    if _ask_stop_or_reset(ask) == "S":
+        print(
+            f"Stopped. Fix the cause, then set the status of {entry.entry_id} to unpublished "
+            "in the ledger, or run this script again and answer R."
+        )
+        return False
+    _reset_entry(project_dir, entry.entry_id)
+    return True
+
+
+def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep, ask=input) -> int:
     _check_real_run(project_dir)
+    if not _check_previous_error(project_dir, ask):
+        return EXIT_STOPPED
     while True:
         entry, state = _next_entry_or_continue(project_dir)
         if entry is None:
             print("All entries are published. Done.")
             return EXIT_OK
-        if state.status == "failed" and state.error_permanent:
-            print(
-                f"Entry {entry.entry_id} failed permanently ({state.last_error}). "
-                "Fix the cause, then set its status to unpublished in publication-ledger.yaml."
-            )
-            return EXIT_STOPPED
 
         code = run_blogger([str(project_dir)])
         entry, state = _next_entry_or_continue(project_dir)
         if entry is None:
             print("All entries are published. Done.")
             return EXIT_OK
+        if _is_blocked(state):
+            # The cause (content, credentials, configuration) needs the operator: waiting for
+            # the next run would change nothing.
+            _print_blocked(project_dir, entry, state)
+            print("Fix the cause, then run this script again; it will offer to reset the entry.")
+            return EXIT_STOPPED
         if code != 0 and state.status != "failed":
             print(
                 f"The run stopped before posting {entry.entry_id}. See blogger.log for the reason."

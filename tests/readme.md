@@ -18,7 +18,7 @@ Every test has a docstring in three parts: what it checks, the expected result, 
 
 Test modules have unique file names across folders (for example the generator CLI tests are `generator/test_cli.py` and the Blogger CLI tests are `blogger/test_blog_cli.py`), because the sub-folders have no `__init__.py`. Give any new test module a name that no other folder uses.
 
-The batch feature has its own modules: `tests/generator/test_batching.py` (cutting the source), `test_parts.py` (multi-part runs, resume, `--redo-from`, hand edits, the mixed-settings guard, orphan chronicles), `test_usage.py` (the usage log and the estimate), and `tests/blogger/test_auto_continue.py` (auto-continue on, off, and after a generator failure).
+The batch feature has its own modules: `tests/generator/test_batching.py` (cutting the source), `test_parts.py` (multi-part runs, resume, `--redo-from`, hand edits, the mixed-settings guard, orphan chronicles, the repair of a part written to the chronicle but not recorded in the progress), `test_usage.py` (the usage log and the estimate), and `tests/blogger/test_auto_continue.py` (auto-continue on, off, and after a generator failure).
 
 The fakes shared by the tests live in `conftest.py`: `FakeStageRunner` (generator, no AI call) and `FakePublisher` (Blogger, scripted results). `FakeClock` sets the time, so no test waits.
 
@@ -52,7 +52,7 @@ Required test coverage (T-6) mapped to modules:
 | `--testconn` without a chronicle | `tests/blogger/test_blog_cli.py` |
 | `--reset-ledger --yes` resets all states and `time_adjustment` | `tests/blogger/test_ledger.py`, `test_blog_cli.py` |
 | Refuse reset without `--yes` (exit 2, ledger unchanged) | `tests/blogger/test_blog_cli.py` |
-| `--delete-posts --yes`: records each deletion, stops at a rate limit, resumes, refused in a dry-run project; reset refused while posts remain; deleted posts are not reposted | `tests/blogger/test_blog_cli.py` |
+| `--delete-posts --yes`: deletes every post of the account (also posts unknown to the ledger), is not stopped by a post deleted by hand, records each deletion, stops at a rate limit, resumes, deletes nothing when the account cannot be listed, refused in a dry-run project; reset refused while posts remain; deleted posts are not reposted. The Bluesky listing is paged (`tests/publishing/test_bluesky.py`) | `tests/blogger/test_blog_cli.py` |
 | Bluesky delete and HTTP 429 as a transient rate limit | `tests/publishing/test_bluesky.py` |
 | Ledger duplicate skip (`published` not re-posted) | `tests/blogger/test_runner.py` |
 | Catch-up and time adjustment (BL-30): spacing kept, no burst in one run | `tests/blogger/test_scheduler.py`, `test_runner.py` |

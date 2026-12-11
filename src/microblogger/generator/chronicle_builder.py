@@ -6,6 +6,10 @@ A story is built in parts (one part per mb-generate run). merge_part appends a p
 chronicle that is already on disk: it gives the new entries the next free entry ids, and it moves
 their offsets to start after the last entry, one frequency step later. The model numbers each
 part from e-0001 and counts offsets from 0s, so the tool has to do this.
+
+merge_part also records the last part in the chronicle (generator.last_part: its number and its
+first entry id). The pipeline compares it with generation-progress.yaml at start, to find a part
+that was written to the chronicle by a run that stopped before it recorded the progress.
 """
 
 import re
@@ -61,7 +65,11 @@ def merge_part(
             "language": request.content.language,
             "max_post_length": request.content.max_post_length,
         },
-        "generator": {"notes": notes},
+        "generator": {
+            "notes": notes,
+            # Lets the next run see that this part reached the chronicle (crash check, design §9).
+            "last_part": {"part": part, "first_entry": added[0].entry_id if added else None},
+        },
         "entries": [*prior, *added],
     }
 
