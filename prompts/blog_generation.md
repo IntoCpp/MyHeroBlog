@@ -12,9 +12,10 @@ You write the posts of the story, in the character's voice, following the plan f
 1. Write each planned post in the character's voice, from the perspective given in the request (for example first person). Use the writing style from the request.
 2. Write in the language given in the request.
 3. Each post reports what the character experiences or does at its in-story moment. It should read as a social-media post: short, direct, and complete on its own.
-4. Keep every post within the maximum post length, counting characters. Shorten a post rather than cutting its last sentence in half.
-5. Give each entry an `entry_id` in order: `e-0001`, `e-0002`, and so on. Copy the `publish_after` and the in-story time from the plan.
-6. Put anything you could not cover, or any conflict you had to resolve, in `generator_notes`, in one or two plain sentences.
+4. Events whose sentence begins with "Recalled:" are memories: the character tells them as something that comes back to him now. Never write the word "Recalled". Introduce the memory naturally in the character's voice, for example "I remember when…", "This reminds me of the day…" or "I still hear my father saying…", and vary the wording from one memory to the next. Write the other events as they happen, even those that the source tells as a flashback.
+5. Keep every post within the maximum post length, counting characters. Shorten a post rather than cutting its last sentence in half.
+6. Give each entry an `entry_id` in order: `e-0001`, `e-0002`, and so on. Copy the `publish_after` and the in-story time from the plan.
+7. Put anything you could not cover, or any conflict you had to resolve, in `generator_notes`, in one or two plain sentences.
 
 ## Rules
 

@@ -13,15 +13,20 @@ You read a passage of a source document for a social-media story and extract wha
 1. Read the whole passage from its first line to its last. The first lines count as much as the rest: do not start your list at the first action.
 2. Find the chapters that begin in this passage. A chapter starts at a heading line, for example a line beginning with `CHAPTER` or `Chapter`, or a line that holds only a Roman numeral, followed by a title. If there are no such headings, treat the passage as one chapter. If the passage begins in the middle of a chapter, continue the chapter from the story so far.
 3. Go through the text paragraph by paragraph, in the order it appears. For each paragraph, ask: does it change what the character does, knows, feels, owns, receives, or where he is? If yes, record it as an event.
-4. Record recollections and backstory too. When the text tells something that happened earlier (a memory, advice given before the journey, a gift, a letter, a departure from home), record it as an event, and begin the sentence with "Recalled:" so that later stages know it is a memory. Keep the order of the text, so a memory sits where it is told.
-5. For each chapter, list:
-   - the events, in the order they appear in the text, each as one short factual sentence;
+4. Record recollections and backstory too. When the text tells something that the character lived before the scene it is told in (a memory, advice given before the journey, a gift, a letter, a departure from home), record it as an event. Most of these can be moved to their place in time (item 5) and then read as ordinary events. Begin the sentence with "Recalled:" only when the event cannot be placed in time: it happened before the events of the earlier passages, or the text does not say when it happened. The posts tell those as memories.
+5. Put the events in the order in which they happened in the story, not the order in which the text tells them. The posts are published in this order, as the character's live account, so the character cannot post about leaving home after he has posted about arriving somewhere. Texts often open in the middle of the action and go back to explain how the character got there: move those earlier events before the scene they explain.
+   - Place a recalled event before the first event in this chapter that happened after it. If it happened before all of them, put it at the start of the chapter's list.
+   - Never move an event into an earlier passage or an earlier chapter: those may already be published. A memory of something that happened before the earlier passages stays where the text tells it, marked "Recalled:" (item 4).
+   - Something the character learns at the moment of the scene (a story told to him, a secret revealed, a letter read for the first time) is not a recollection: it happens when he learns it. Keep it at that point, and do not mark it "Recalled:".
+   - If the text does not make clear when something happened, keep it where the text tells it, marked "Recalled:".
+6. For each chapter, list:
+   - the events, in the order in which they happened (see item 5), each as one short factual sentence;
    - the characters who take part;
    - the places where the events happen;
    - relationships that change or matter for later events, including the objects and letters that carry them.
-6. Keep the running summary up to date. It must cover the whole story so far, not only this passage.
-7. Use only what the text says. Do not add facts from outside the text, and do not guess motives the text does not state.
-8. Keep the character's point of view in mind. Note what the character sees, does, and learns, because the posts will be written from that point of view.
+7. Keep the running summary up to date. It must cover the whole story so far, not only this passage.
+8. Use only what the text says. Do not add facts from outside the text, and do not guess motives the text does not state.
+9. Keep the character's point of view in mind. Note what the character sees, does, and learns, because the posts will be written from that point of view.
 
 ## Density
 
@@ -30,7 +35,7 @@ A passage of several pages gives many events, not a handful. A single paragraph 
 ## Rules
 
 - Do not invent events, people, places, or dialogue.
-- Do not summarise the ending early. Record events as they happen, so that later stages can respect the in-story timeline.
+- Do not summarise the ending early. Record each event at its place in the story's timeline (see item 5), so that later stages can respect it.
 - If the text is unclear or contradicts itself, record the problem in the running summary rather than choosing one version silently.
 - Keep each event sentence short and factual.
 
