@@ -33,6 +33,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Live tests post on the two test accounts; they run only with `pytest -m live` (MC-34).
+addopts = "-m 'not live'"
+markers = ["live: posts on the real Bluesky test accounts TES_A and TES_B; run with -m live"]
 
 [tool.ruff]
 line-length = 100

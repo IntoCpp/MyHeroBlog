@@ -71,13 +71,15 @@ def test_project_files_hold_variable_names_not_values():
     the file and the key.
     """
     project_files = list(REPO_ROOT.glob("tests/fixtures/**/project.yaml"))
+    # Only the tracked sample of test_data: the other folders there are local run data.
+    project_files += list(REPO_ROOT.glob("test_data/the_gift_of_the_magi/project.yaml"))
     assert project_files, "expected at least one fixture project.yaml"
 
     for path in project_files:
-        account = yaml.safe_load(path.read_text(encoding="utf-8"))["account"]
-        for key in ("handle_env", "app_password_env"):
-            value = account[key]
-            assert ENV_NAME.match(value), f"{path.name}: {key} must be a variable name"
+        for character in yaml.safe_load(path.read_text(encoding="utf-8"))["characters"]:
+            for key in ("handle_env", "app_password_env"):
+                value = character[key]
+                assert ENV_NAME.match(value), f"{path}: {key} must be a variable name"
 
 
 def test_gitignore_covers_env_files_and_logs():

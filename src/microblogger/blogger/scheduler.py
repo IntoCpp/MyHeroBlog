@@ -1,9 +1,10 @@
-"""Due times and the choice of the next entry (design §6.3). Pure functions, no I/O."""
+"""Due times and the choice of the next entry (design §6.3, §16.5). Pure functions, no I/O."""
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from microblogger.blogger.ledger import LedgerFile
-from microblogger.common.models import Chronicle, ChronicleEntry
+from microblogger.common.models import ChronicleEntry
 
 
 def effective_origin(origin: datetime, time_adjustment: timedelta) -> datetime:
@@ -16,13 +17,33 @@ def due_time(origin: datetime, entry: ChronicleEntry) -> datetime:
     return origin + entry.publish_after
 
 
-def next_entry(chronicle: Chronicle, ledger: LedgerFile) -> ChronicleEntry | None:
-    """The first entry in chronicle order that is not published (BL-6, BL-13).
+def _last_published_index(entries: Sequence[ChronicleEntry], ledger: LedgerFile) -> int:
+    last = -1
+    for index, entry in enumerate(entries):
+        if ledger.get(entry.entry_id).status == "published":
+            last = index
+    return last
 
-    Failed entries are returned too, so that they are retried. Nothing after an unpublished
-    entry is considered, so entries are never skipped (BL-12).
+
+def next_entry(entries: Sequence[ChronicleEntry], ledger: LedgerFile) -> ChronicleEntry | None:
+    """The first unpublished entry after the last published one (BL-6, BL-13, MC-29).
+
+    entries are the publishable entries in chronicle order (blogger/selection.py). Failed entries
+    are returned too, so that they are retried. Nothing after an unpublished entry is considered,
+    so entries are never skipped (BL-12). Unpublished entries before the last published one were
+    added in the past (a new or regenerated character); they wait for a reset (held_back).
     """
-    for entry in chronicle.entries:
+    for entry in entries[_last_published_index(entries, ledger) + 1 :]:
         if ledger.get(entry.entry_id).status != "published":
             return entry
     return None
+
+
+def held_back(entries: Sequence[ChronicleEntry], ledger: LedgerFile) -> list[ChronicleEntry]:
+    """Unpublished entries that come before the last published one (MC-29)."""
+    last = _last_published_index(entries, ledger)
+    return [
+        entry
+        for entry in entries[: max(last, 0)]
+        if ledger.get(entry.entry_id).status != "published"
+    ]

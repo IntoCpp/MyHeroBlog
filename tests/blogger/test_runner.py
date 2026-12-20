@@ -1,9 +1,11 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
+from microblogger.blogger.accounts import single_publisher_accounts
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.runner import EXIT_FAILED, EXIT_OK, run_dry, run_publish
-from microblogger.common.files import load_yaml
+from microblogger.common.files import load_yaml, resolve_project_paths
+from microblogger.common.project import load_project
 from microblogger.common.logging_setup import LOGGER_NAME
 from microblogger.common.models import Chronicle, Ledger
 from microblogger.publishing.base import PublishResult
@@ -22,12 +24,13 @@ def _load(project_dir):
 
 def _run(project_dir, publisher, now, sleeps):
     chronicle, ledger = _load(project_dir)
+    config = load_project(resolve_project_paths(project_dir))
     return run_publish(
         chronicle,
         ledger,
         origin=ORIGIN,
-        platform="bluesky",
-        publisher=publisher,
+        config=config,
+        accounts=single_publisher_accounts(config, {}, publisher),
         now=now,
         sleep=sleeps.append,
     )
@@ -235,7 +238,8 @@ def test_later_run_retries_a_transient_failure_first(project_dir, make_publisher
 def test_dry_run_lists_every_entry_and_writes_nothing(project_dir, caplog):
     """Checks that run_dry() logs every entry's text in order and writes nothing.
 
-    Expected: exit EXIT_OK, a "DRY RUN would publish <id>: <text>" line per entry, and the
+    Expected: exit EXIT_OK, a "DRY RUN would publish <id>: della post: <text>" line per entry
+    (character, kind, text: MC-31), and the
     ledger file is unchanged.
     If it fails: run_dry() changed its output format, skipped entries, or wrote a file.
     """
@@ -243,12 +247,13 @@ def test_dry_run_lists_every_entry_and_writes_nothing(project_dir, caplog):
     ledger_path = project_dir / "publication-ledger.yaml"
     before = ledger_path.read_bytes()
 
+    config = load_project(resolve_project_paths(project_dir))
     with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
-        code = run_dry(chronicle, DryRunPublisher())
+        code = run_dry(chronicle, config, {}, DryRunPublisher())
 
     assert code == EXIT_OK
     for entry in chronicle.entries:
-        assert f"DRY RUN would publish {entry.entry_id}: {entry.text}" in caplog.text
+        assert f"DRY RUN would publish {entry.entry_id}: della post: {entry.text}" in caplog.text
     assert ledger_path.read_bytes() == before
 
 

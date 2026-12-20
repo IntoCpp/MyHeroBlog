@@ -48,7 +48,7 @@ def test_missing_project_folder_is_an_error(tmp_path, capsys):
 
 
 def test_missing_request_file_is_logged_and_returns_one(tmp_path, capsys):
-    """Checks that a folder without generation-request.yaml is reported in generator.log.
+    """Checks that a folder without project.yaml is reported in generator.log.
 
     Expected: exit code 1 and "required file not found" in the log.
     If it fails: the missing-file error is not logged, so the operator has no record of it.

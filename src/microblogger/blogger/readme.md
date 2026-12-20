@@ -1,6 +1,6 @@
 # blogger
 
-The Blogger, the `mb-blog` command. It reads the Story Chronicle and publishes the entries that are due, through the publisher interface. It records each outcome in the publication ledger, so that no entry is posted twice.
+The Blogger, the `mb-blog` command. It reads the Story Chronicle and publishes the entries that are due (posts, replies, quotes, likes, reposts, follows, unfollows), each on its character's account, through the publisher interface. It records each outcome in the publication ledger, so that no entry is posted twice.
 
 This readme is the summary for the folder. The design details are in the section at the end of this file, and the root README's Design section links here.
 
@@ -8,31 +8,40 @@ This readme is the summary for the folder. The design details are in the section
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--delete-posts --yes`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, sets up logging, maps errors to exit codes. |
-| `config.py` | Loads `project.yaml`. `require_origin` is checked only for a publish run, because a dry run does not need a start time. `require_credentials` names any missing variable (publish run and `--testconn`). |
+| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--delete-posts --yes`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, loads `project.yaml` with `common/project.py`, sets up logging (deferred header in publish mode), maps errors to exit codes. |
+| `config.py` | `require_origin`: checked only for a publish run, because a dry run does not need a start time. |
+| `accounts.py` | `Accounts`: character id → publisher and → handle. `build_accounts` makes one publisher per account (characters that share an account share it); `require_all_credentials` names every missing variable of every listed character (publish run, `--testconn`, `--delete-posts`). |
+| `selection.py` | `publishable(chronicle, config)`: the entries this project publishes (character listed; posts only outside MM; a reaction needs a publishable target and a listed target character). `describe(entry)` for log lines. Pure. |
+| `render.py` | `render(entry, chronicle, config, handles)`: the published text. SM prefix `Name: `; `@{id}` → `Name (@handle)` with a mention link in MM, plain name otherwise; on overflow links are removed from the end, then the text is cut with `…` (MC-26, MC-27). Pure. |
 | `ledger.py` | `LedgerFile`: loads, creates, and saves `publication-ledger.yaml`. Gives each entry's state (unpublished when absent), records outcomes, adds lateness to the time adjustment, and resets. Refuses a ledger for another story. |
-| `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`. No I/O. |
-| `runner.py` | `run_publish` (the publish loop), `publish_with_retry` (3 attempts, waits of 5 s and 15 s, injected sleep), and `run_dry` (lists every entry in order). |
+| `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`, `held_back`. No I/O. |
+| `runner.py` | `run_publish` (the publish loop), `EntryPublisher` (the platform call for each kind of entry), `publish_with_retry` (3 attempts, waits of 5 s and 15 s, injected sleep), `run_delete` (`--delete-posts`), and `run_dry` (lists every entry in order). |
 
 ## How they interact
 
 ```text
 cli.main
   -> _publish (normal)
-       config.load_project_config -> config.require_origin
-       publisher is None? -> ConfigError (no adapter until Phase 4)
+       project.load_project -> config.require_origin
+       accounts.require_all_credentials -> accounts.build_accounts (one publisher per account)
        ledger.LedgerFile.load_or_create
-       runner.run_publish(chronicle, ledger, origin, platform, publisher)
+       runner.run_publish(chronicle, ledger, origin, config, accounts)
+            entries = selection.publishable(chronicle, config)
             loop:
-              scheduler.next_entry            (first entry not published; chronicle order)
+              scheduler.next_entry(entries)   (first unpublished entry after the last published)
               permanent failure on record?    -> exit 1, nothing posted
               scheduler.due_time(effective_origin)
-              not due yet?                    -> exit 0 (CLI-7)
-              runner.publish_with_retry       -> publisher.publish(text)
-              ok:     mark_published, add_time_adjustment(lateness), save; continue
+              not due yet?                    -> one quiet log line, exit 0 (CLI-7, MC-32)
+              EntryPublisher.action(entry)    -> render, then publish / like / repost /
+                                                 follow / unfollow on the character's account
+              runner.publish_with_retry
+              ok:     mark_published (post id, CID, character), add_time_adjustment, save
               failed: mark_failed, save; exit 1 (BL-17)
   -> _publish (dry run)
-       runner.run_dry -> DryRunPublisher.preview for every entry; no waiting, no writes
+       runner.run_dry -> DryRunPublisher.preview for every publishable entry; no waiting, no writes
+  -> _delete
+       runner.run_delete -> per account: every post; in MM also the likes, reposts and follows
+                            that point to the story's characters
   -> _reset
        ledger.LedgerFile.load (story check) -> reset -> save
 ```
@@ -43,6 +52,9 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 - **No burst (BL-30).** Each publish adds its lateness to the time adjustment, and the next entry is checked again against the new effective origin. One run never posts entries the schedule has not reached.
 - **Order and no skipping (BL-6, BL-12).** Entries are posted in chronicle order. A failed entry is retried before anything after it.
+- **Held back (MC-29).** An unpublished entry placed before the last published one (added by a later part or a regeneration) is not published: the run continues after the last published entry, and a verbose line counts the held-back entries. A reset (`--delete-posts --yes`, then `--reset-ledger --yes`) publishes them in order.
+- **Several characters (MC-24 to MC-28).** Only listed characters are published; a removed character's entries stay in the chronicle. Outside MM mode only posts are published. A reply needs its target's post id and CID in the ledger, and its thread root (found by following the reply targets back); a missing target is a permanent failure.
+- **Short log (MC-32).** "nothing is due yet" and "all entries are published" are logged with `extra=QUIET`, so an idle run writes one line and no header.
 - **Retry (BL-14, BL-15).** Transient failures are retried up to 3 times in the same run. Permanent failures are not retried. A permanent failure is stored with `error_permanent: true`, and later runs stop at that entry until the operator fixes the cause and sets its status back to `unpublished`.
 - **Saves after each outcome (BL-7).** A crash loses at most the post in flight.
 - **Dry run.** Uses the same chronicle checks, lists every entry, and writes nothing. It does not create a ledger.
@@ -51,7 +63,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 ## Status
 
-Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `bluesky_how.md` section 6).
+Revision 4 added multi-character publishing (`accounts.py`, `selection.py`, `render.py`, design §16.5). Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `bluesky_how.md` section 6).
 
 ---
 
@@ -71,7 +83,7 @@ mb-blog PROJECT_DIR [-v] [--dry-run | --testconn | --delete-posts --yes | --rese
 | `-v`, `--verbose` | verbose output (CLI-3) |
 | `--dry-run` | accelerated dry run: no timeline, no waiting, nothing published or written; the would-be posts are shown (BL-31, CLI-8) |
 | `--testconn` | check credentials and connectivity; no chronicle needed; no ledger change (CLI-4) |
-| `--delete-posts` | delete **every post of the account**, to start the story again. The account's list of posts (`Publisher.list_post_ids`) decides what is deleted, not the ledger: a post removed by hand does not stop the run, and a post the ledger does not know is deleted too. A deleted post that belongs to a ledger entry is recorded (`deleted_at`) and saved at once; when the account is empty, the entries whose post was already gone are marked as well. Stops at a rate-limit error (exit 1): the service counts a deletion as a third of a post, so the operator runs it again the next day. If the account cannot be listed, nothing is deleted (exit 1). Refused when `dry_run: true`. Use it only with an account that holds nothing but the story. |
+| `--delete-posts` | delete **every post of every character's account**, to start the story again. In MM mode also the likes and reposts of posts of the story's characters, and the follows of the other characters; never a follow of another account (MC-30). The account's list of posts (`Publisher.list_post_ids`) decides what is deleted, not the ledger: a post removed by hand does not stop the run, and a post the ledger does not know is deleted too. A deleted post that belongs to a ledger entry is recorded (`deleted_at`) and saved at once; when the account is empty, the entries whose post was already gone are marked as well. Stops at a rate-limit error (exit 1): the service counts a deletion as a third of a post, so the operator runs it again the next day. If the account cannot be listed, nothing is deleted (exit 1). Refused when `dry_run: true`. Use it only with an account that holds nothing but the story. |
 | `--reset-ledger` | restore every ledger entry to `unpublished` and `time_adjustment` to `0s` (BL-27). Refused (exit 1) while an entry still has a post that is not deleted, because the reset forgets the post IDs and the next publish would post again. |
 | `--yes` | required with `--reset-ledger` and with `--delete-posts` (BL-29, CLI-5) |
 
@@ -128,13 +140,16 @@ Pure functions, no I/O:
 def effective_origin(origin: datetime, time_adjustment: timedelta) -> datetime: ...
 def due_time(origin: datetime, entry: ChronicleEntry) -> datetime: ...
     # origin is the effective origin: publishing.origin + time adjustment
-def next_entry(chronicle: Chronicle, ledger: LedgerFile) -> ChronicleEntry | None: ...
-    # first entry in chronicle order whose status is not "published"; absent in ledger = unpublished
+def next_entry(entries: list[ChronicleEntry], ledger: LedgerFile) -> ChronicleEntry | None: ...
+    # first entry after the last published one whose status is not "published";
+    # absent in ledger = unpublished; entries = selection.publishable(...)
+def held_back(entries, ledger) -> list[ChronicleEntry]: ...
+    # unpublished entries before the last published one (MC-29)
 ```
 
 Rules:
 
-1. Entries are published in chronicle order only (BL-6, BL-13). `next_entry` never looks past an unpublished entry.
+1. Entries are published in chronicle order only (BL-6, BL-13). `next_entry` never looks past an unpublished entry that comes after the last published one.
 2. The next entry is due when `effective_origin + publish_after <= now`. Otherwise the run waits for the next OS-scheduled invocation (CLI-7).
 3. There is no skip state. A late entry is published as soon as the run finds it due, and its lateness is added to `time_adjustment` (BL-12, BL-30).
 
@@ -177,7 +192,7 @@ for entry in chronicle order (all entries, regardless of ledger status):
 report summary; exit 0 (exit 1 on any validation error)
 ```
 
-- `DryRunPublisher.preview(entry_id, text)` logs `DRY RUN would publish <entry_id>: <text>` to the console and to `blogger.log`, and returns a successful `PublishResult` with `post_id=None`. The dry-run loop calls `preview`, which has the entry id. `publish(text)` exists only to satisfy the Publisher protocol.
+- `DryRunPublisher.preview(entry_id, line)` logs `DRY RUN would publish <entry_id>: <line>`; the line is `runner.dry_run_line`: character, kind, target and rendered text, for example `jim reply to e-0001: Della (@handle), …` (MC-31). Missing handles show as `<HANDLE_ENV>`. It writes to the console and to `blogger.log`, and returns a successful `PublishResult` with `post_id=None`. The dry-run loop calls `preview`, which has the entry id. The other methods exist only to satisfy the Publisher protocol.
 - The purpose is validation: the operator sees every post, in order, and confirms the files are valid, without waiting for the schedule.
 - The dry run writes nothing: no ledger changes (including `time_adjustment`), no platform calls, and no ledger file created.
 - `dry_run: true` in `project.yaml` runs this same mode (§14).
@@ -199,6 +214,7 @@ def reset(ledger: Ledger) -> Ledger:
 ### 6.7 Connectivity test (`--testconn`)
 
 - Loads only `project.yaml`. Does not require `chronicle.yaml` (CLI-4).
+- Checks one account at a time (characters that share an account are tested once).
 - Checks that the credential env vars are set. Missing ones are reported by name, and the command exits 1 (BL-25 allows this mode to run without credentials, but it must report them).
 - Calls `publisher.healthcheck()`. The Bluesky adapter logs in and fetches the account profile. It does not post.
 - Prints diagnostic lines with timestamps: service URL, handle (not the password), request type, status, and redacted response summary. Passwords, tokens, and app passwords are never printed (BL-26).

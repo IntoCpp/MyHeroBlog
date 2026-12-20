@@ -1,65 +1,65 @@
-"""The Story Generator pipeline (design §5.2), one part per run.
+"""The Story Generator pipeline (design §5.2, §16.3), one unit of work per run.
 
-request -> source text -> one part of the source -> stages 1 to 3 -> chronicle.yaml (appended)
+project.yaml -> source text -> one part of the source -> stages 1 to 3 (4 in MM mode)
+-> chronicle.yaml (appended) -> generation-progress.yaml
 
-A part is the source text from the progress offset, cut by batching.next_part_end. Each stage of
-the part is read from its cache file or produced by one AI call, and the cache is written before
-the next stage starts. The chronicle is written last, and only if every stage and every check
-succeeded (ERR-3). Then generation-progress.yaml records the new offset, so the next run continues
-from there. When the source is used up, the progress file is marked complete.
+A part is the source text from the progress offset, cut by batching.next_part_end. The stages run
+in part_runner.py (cache hit or AI call). The chronicle is written last, and only if every stage
+and every check succeeded (ERR-3). Then generation-progress.yaml records the new offset, the
+knowledge state and the follows, so the next run continues from there. When the source is used
+up, the progress file is marked complete.
+
+When a character's regenerate label changed (MC-21), the run regenerates one part of that
+character instead (regeneration.py), before any new part.
 """
 
 import hashlib
-import json
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timedelta
 from typing import cast
 
-from pydantic import BaseModel
-
 from microblogger.common.clock import utc_now
-from microblogger.common.durations import format_duration
+from microblogger.common.durations import format_duration, parse_duration
 from microblogger.common.errors import GenerationError
 from microblogger.common.files import (
     ProjectPaths,
     load_yaml,
-    part_cache_path,
     resolve_project_paths,
     save_yaml_atomic,
 )
-from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
+from microblogger.common.logging_setup import LOGGER_NAME
 from microblogger.common.models import (
     Chronicle,
     GenerationProgress,
-    GenerationRequest,
     PartRecord,
+    ProjectConfig,
     UsageRecord,
 )
+from microblogger.common.project import load_project
 from microblogger.common.source import read_source
+from microblogger.generator import regeneration
 from microblogger.generator.agent_runner import StageRunner
 from microblogger.generator.batching import is_exhausted, next_part_end
-from microblogger.generator.cache import load_cache, write_cache
-from microblogger.generator.chronicle_builder import merge_part
+from microblogger.generator.chronicle_builder import cut_at, merge_part, part_base
+from microblogger.generator.interactions import InteractionContext, process, shifted
+from microblogger.generator.knowledge import with_start_values
+from microblogger.generator.part_runner import PartContext, StorySoFar, run_stages
 from microblogger.generator.stages import (
-    STAGES,
-    BlogGeneration,
     ChapterAnalysis,
-    StageSpec,
+    InteractionPlan,
     StoryPlan,
     prompt_fingerprint,
+    stages_for,
 )
-from microblogger.generator.usage import append_usage, make_record, totals
+from microblogger.generator.usage import totals
 from microblogger.generator.validation import validate_chronicle
 
 log = logging.getLogger(f"{LOGGER_NAME}.generator")
 
 RECENT_TEXTS = 3  # posts of the chronicle shown to the model as "already published"
-_PART_NOTE = re.compile(r"^part (\d+):")
-_NOT_SET = "not set"
+TEXT_KINDS = ("post", "reply", "quote")
 
 
 @dataclass(frozen=True)
@@ -72,88 +72,21 @@ class RunResult:
     usage: list[UsageRecord] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class StorySoFar:
-    """What the earlier parts left for the next one: summary, last plan, last posts."""
-
-    summary: str
-    previous_plan: dict | None
-    recent_texts: list[str]
-
-
-def _request_lines(request: GenerationRequest) -> list[str]:
-    """The parts of the request every stage prompt relies on (prompts/*.md, SG-7, SG-13)."""
-    schedule = request.schedule
-    frequency = format_duration(schedule.frequency) if schedule.frequency is not None else _NOT_SET
-    hours = schedule.allowed_hours
-    allowed_hours = ", ".join(str(hour) for hour in hours) if hours else _NOT_SET
-    return [
-        f"Story: {request.story.title}",
-        f"Character: {request.character.name} ({request.character.identity})",
-        f"Perspective: {request.character.perspective}",
-        f"Language: {request.content.language}",
-        f"Writing style: {request.content.writing_style or _NOT_SET}",
-        f"Maximum post length: {request.content.max_post_length} characters",
-        "Guidelines:",
-        *[f"- {rule}" for rule in request.content.guidelines],
-        "Schedule:",
-        f"- Frequency (time between posts): {frequency}",
-        f"- Maximum posts per calendar day: {schedule.max_posts_per_calendar_day or _NOT_SET}",
-        f"- Allowed hours (soft hint): {allowed_hours}",
-        f"- Timezone: {schedule.timezone}",
-    ]
-
-
-def build_stage_input(
-    spec: StageSpec,
-    request: GenerationRequest,
-    part_text: str,
-    previous: dict[str, BaseModel],
-    part: int,
-    so_far: StorySoFar,
-) -> str:
-    """Text sent to the model for one stage of one part.
-
-    The request, the part's source text (stage 1), what earlier parts left (story so far), and
-    the output of earlier stages of this part.
-    """
-    lines = _request_lines(request)
-    lines += [
-        "",
-        f"Part {part} of the story. Target: about {request.generation.batch_entries} posts "
-        "for this part. The publish_after values of this part count from 0s at its start.",
-    ]
-    if part > 1:
-        lines += ["", "Story so far:", f"Running summary: {so_far.summary}"]
-        lines += ["Last posts already in the chronicle:"]
-        lines += [f"- {text}" for text in so_far.recent_texts]
-    if spec.name == "story_planning" and so_far.previous_plan is not None:
-        lines += [
-            "",
-            "Plan of the previous part (later parts may adjust it):",
-            json.dumps(so_far.previous_plan, ensure_ascii=False, indent=2),
-        ]
-    if spec.name == "chapter_analysis":
-        lines += ["", "Source text of this part:", part_text]
-    for name, payload in previous.items():
-        lines += [
-            "",
-            f"Output of stage {name}:",
-            json.dumps(payload.model_dump(mode="json"), ensure_ascii=False, indent=2),
-        ]
-    return "\n".join(lines)
-
-
-def _load_request(path: Path) -> GenerationRequest:
-    request = load_yaml(path, GenerationRequest)
-    if request.generation.allow_research:
+def _load_config(paths: ProjectPaths) -> ProjectConfig:
+    config = load_project(paths)
+    if config.generation.allow_research:
         # Refused rather than ignored: the operator asked for research the generator cannot do yet.
         raise GenerationError(
             "generation.allow_research is true, but web research is not available yet "
-            "(deferred after Phase 5). Set it to false in generation-request.yaml."
+            "(deferred after Phase 5). Set it to false in project.yaml."
         )
-    log.info("request validated: story '%s'", request.story.id)
-    return request
+    log.info(
+        "project validated: story '%s', mode %s, characters %s",
+        config.story.id,
+        config.story_mode,
+        ", ".join(config.character_ids),
+    )
+    return config
 
 
 def _from_start_marker(text: str, marker: str | None, name: str) -> str:
@@ -164,7 +97,7 @@ def _from_start_marker(text: str, marker: str | None, name: str) -> str:
     if index < 0:
         raise GenerationError(
             f"source.start_marker was not found in {name}. Check the text in "
-            "generation-request.yaml against the source document."
+            "project.yaml against the source document."
         )
     log.info("source starts at the start marker (character %d); %d characters skipped",
              index, index)
@@ -176,21 +109,21 @@ def _source_sha256(text: str) -> str:
 
 
 def _load_progress(
-    paths: ProjectPaths, request: GenerationRequest, source_text: str
+    paths: ProjectPaths, config: ProjectConfig, source_text: str
 ) -> GenerationProgress:
     """The progress file of this story, or a new one. Refuses a file of another story or source."""
     if not paths.progress.is_file():
         return GenerationProgress(
             schema_version=1,
-            story_id=request.story.id,
+            story_id=config.story.id,
             source_sha256=_source_sha256(source_text),
             source_length=len(source_text),
         )
     progress = load_yaml(paths.progress, GenerationProgress)
-    if progress.story_id != request.story.id:
+    if progress.story_id != config.story.id:
         raise GenerationError(
             f"{paths.progress.name} belongs to story '{progress.story_id}', not "
-            f"'{request.story.id}'. Use a separate project folder for each story."
+            f"'{config.story.id}'. Use a separate project folder for each story."
         )
     if progress.source_sha256 != _source_sha256(source_text):
         raise GenerationError(
@@ -201,14 +134,20 @@ def _load_progress(
     return progress
 
 
+def _marker(record: PartRecord | None) -> dict | None:
+    """The generator.last_part record of a part."""
+    if record is None:
+        return None
+    return {"part": record.part, "offset_base": format_duration(record.offset_base)}
+
+
 def _check_chronicle_matches(paths: ProjectPaths, progress: GenerationProgress) -> None:
     """The chronicle and the progress file must agree on how many parts the story has.
 
     The chronicle records its last part (generator.last_part). One part more than the progress
     file means a run stopped between writing the chronicle and writing the progress: that part is
-    removed from the chronicle, and this run makes it again from its caches (no AI cost). Any
-    other difference stops the run. A chronicle without the record (made before it existed) is
-    checked only for whether the story has started.
+    removed from the chronicle (from its offset_base on), and this run makes it again from its
+    caches (no AI cost). Any other difference stops the run.
     """
     done = len(progress.parts)
     if not paths.chronicle.is_file():
@@ -232,7 +171,17 @@ def _check_chronicle_matches(paths: ProjectPaths, progress: GenerationProgress) 
     if last["part"] == done:
         return
     if last["part"] == done + 1:
-        _remove_unrecorded_part(paths, chronicle, progress, last)
+        log.warning(
+            "chronicle.yaml holds part %d, but %s records %d part(s): the last run stopped "
+            "before it saved the progress. Part %d is removed from the chronicle and made "
+            "again from its caches.",
+            last["part"],
+            paths.progress.name,
+            done,
+            last["part"],
+        )
+        previous = progress.parts[-1] if progress.parts else None
+        _save_cut(paths, chronicle, last["offset_base"], previous)
         return
     raise GenerationError(
         f"chronicle.yaml ends with part {last['part']}, but {paths.progress.name} records "
@@ -242,98 +191,38 @@ def _check_chronicle_matches(paths: ProjectPaths, progress: GenerationProgress) 
 
 
 def _last_part_record(chronicle: Chronicle) -> dict | None:
-    """The generator.last_part record of the chronicle, or None when it has none."""
+    """The generator.last_part record (part number and offset_base), or None when it has none."""
     last = (chronicle.generator or {}).get("last_part")
     if not isinstance(last, dict) or not isinstance(last.get("part"), int):
         return None
-    return last
+    try:
+        offset = parse_duration(str(last.get("offset_base", "0s")))
+    except ValueError:
+        return None
+    return {"part": last["part"], "offset_base": offset}
 
 
-def _remove_unrecorded_part(
-    paths: ProjectPaths, chronicle: Chronicle, progress: GenerationProgress, last: dict
+def _save_cut(
+    paths: ProjectPaths, chronicle: Chronicle, offset: timedelta, previous: PartRecord | None
 ) -> None:
-    """Cut the part that the progress file does not record from the chronicle (crash repair)."""
-    part = last["part"]
-    ids = [entry.entry_id for entry in chronicle.entries]
-    first = last.get("first_entry")
-    if first is not None and first not in ids:
-        raise GenerationError(
-            f"chronicle.yaml holds part {part}, which {paths.progress.name} does not record, "
-            f"and its first entry '{first}' is not in chronicle.yaml, so the part cannot be "
-            "removed safely. Run mb-generate with --redo-from N to make the story again from "
-            "part N."
-        )
-    keep = ids.index(first) if first is not None else len(ids)
-    log.warning(
-        "chronicle.yaml holds part %d, but %s records %d part(s): the last run stopped before "
-        "it saved the progress. Part %d is removed from the chronicle (%d entries) and made "
-        "again from its caches.",
-        part,
-        paths.progress.name,
-        len(progress.parts),
-        part,
-        len(ids) - keep,
-    )
-    previous = progress.parts[-1] if progress.parts else None
-    _save_cut_chronicle(paths, chronicle, keep, part, previous)
-
-
-def _save_cut_chronicle(
-    paths: ProjectPaths,
-    chronicle: Chronicle,
-    keep: int,
-    from_part: int,
-    previous: PartRecord | None,
-) -> None:
-    """Keep the first keep entries and the notes of the parts before from_part, and save.
-
-    previous is the progress record of the part that is now last. With no entry left, the
-    chronicle file is removed.
-    """
-    kept = chronicle.entries[:keep]
-    if not kept:
+    """Keep the entries before offset, and save. With no entry left, the chronicle is removed."""
+    data = cut_at(chronicle, offset, _marker(previous))
+    if data is None:
         paths.chronicle.unlink()
         log.warning("chronicle.yaml removed: the story starts again from part 1")
         return
-    generator: dict = {}
-    notes = _notes_before(chronicle, from_part)
-    if notes:
-        generator["notes"] = notes
-    marker = _marker_for(kept, previous)
-    if marker is not None:
-        generator["last_part"] = marker
-    cut = chronicle.model_copy(update={"entries": kept, "generator": generator or None})
+    cut = validate_chronicle(data)
     save_yaml_atomic(paths.chronicle, cut)
-    log.info("chronicle cut back to %d entries", len(kept))
+    log.info("chronicle cut back to %d entries", len(cut.entries))
 
 
-def _marker_for(entries: list, record: PartRecord | None) -> dict | None:
-    """The generator.last_part record for a recorded part, or None when it cannot be found."""
-    if record is None:
-        return None
-    if record.entries_added == 0:
-        return {"part": record.part, "first_entry": None}
-    ids = [entry.entry_id for entry in entries]
-    if record.entry_id_before is None:
-        index = 0
-    elif record.entry_id_before in ids:
-        index = ids.index(record.entry_id_before) + 1
-    else:
-        return None
-    if index >= len(ids):
-        return None
-    return {"part": record.part, "first_entry": ids[index]}
-
-
-def _load_chronicle(path: Path) -> Chronicle | None:
-    return load_yaml(path, Chronicle) if path.is_file() else None
+def _load_chronicle(paths: ProjectPaths) -> Chronicle | None:
+    return load_yaml(paths.chronicle, Chronicle) if paths.chronicle.is_file() else None
 
 
 def _rewind(paths: ProjectPaths, progress: GenerationProgress, from_part: int) -> None:
-    """Forget parts from_part onward: delete their caches, cut the chronicle, rewind the offset.
-
-    The next run then generates those parts again, with the current model and prompts.
-    """
+    """Forget parts from_part onward: delete their caches, cut the chronicle at the part's offset,
+    and rewind the progress. The next run then generates those parts again."""
     done = len(progress.parts)
     if not 1 <= from_part <= done:
         raise GenerationError(
@@ -342,23 +231,13 @@ def _rewind(paths: ProjectPaths, progress: GenerationProgress, from_part: int) -
         )
     record = progress.parts[from_part - 1]
     for number in range(from_part, done + 1):
-        for spec in STAGES:
-            part_cache_path(paths.root, number, spec.name).unlink(missing_ok=True)
+        for cache in paths.root.glob(f"cache-part-{number:03d}-*.yaml"):
+            cache.unlink(missing_ok=True)
 
-    chronicle = _load_chronicle(paths.chronicle)
+    chronicle = _load_chronicle(paths)
     if chronicle is not None:
-        if record.entry_id_before is None:
-            keep = 0
-        else:
-            ids = [entry.entry_id for entry in chronicle.entries]
-            if record.entry_id_before not in ids:
-                raise GenerationError(
-                    f"entry '{record.entry_id_before}' is not in chronicle.yaml, so the chronicle "
-                    "cannot be cut back safely. Restore the entry, or move chronicle.yaml aside."
-                )
-            keep = ids.index(record.entry_id_before) + 1
         previous = progress.parts[from_part - 2] if from_part > 1 else None
-        _save_cut_chronicle(paths, chronicle, keep, from_part, previous)
+        _save_cut(paths, chronicle, record.offset_base, previous)
 
     progress.parts = progress.parts[: from_part - 1]
     progress.source_offset = record.source_start
@@ -366,6 +245,10 @@ def _rewind(paths: ProjectPaths, progress: GenerationProgress, from_part: int) -
     progress.running_summary = record.summary_before
     progress.previous_plan = record.plan_before
     progress.recent_texts = list(record.recent_before)
+    progress.knowledge = {k: dict(v) for k, v in record.knowledge_before.items()}
+    progress.following = {k: list(v) for k, v in record.following_before.items()}
+    progress.unfollowed = {k: list(v) for k, v in record.unfollowed_before.items()}
+    progress.regenerations = []
     save_yaml_atomic(paths.progress, progress)
     log.info(
         "rewound to the start of part %d; parts %d to %d will be generated again",
@@ -375,25 +258,19 @@ def _rewind(paths: ProjectPaths, progress: GenerationProgress, from_part: int) -
     )
 
 
-def _notes_before(chronicle: Chronicle, from_part: int) -> str:
-    """The generator notes of the parts before from_part (their lines start with 'part N:')."""
-    notes = (chronicle.generator or {}).get("notes", "")
-    kept = []
-    for line in notes.splitlines():
-        match = _PART_NOTE.match(line)
-        if match is None or int(match.group(1)) < from_part:
-            kept.append(line)
-    return "\n".join(kept).strip()
+def _check_settings(progress: GenerationProgress, config: ProjectConfig, allow: bool) -> None:
+    """Refuse to continue with a model or prompt other than the one the last part used.
 
-
-def _check_settings(progress: GenerationProgress, request: GenerationRequest, allow: bool) -> None:
-    """Refuse to continue with a model or prompt other than the one the last part used."""
+    Only models and prompts are compared, never the publishing settings (MC-5).
+    """
     if not progress.parts or allow:
         return
     last = progress.parts[-1]
     changed = []
-    for spec in STAGES:
-        model = getattr(request.generation.models, spec.model_key)
+    for spec in stages_for(config.story_mode):
+        model = getattr(config.generation.models, spec.model_key)
+        if spec.name not in last.models:
+            continue  # the stage did not run in the last part (for example a mode change)
         if last.models.get(spec.name) != model:
             changed.append(f"{spec.name} model {last.models.get(spec.name)} -> {model}")
         if last.prompt_sha256.get(spec.name) != prompt_fingerprint(spec):
@@ -407,6 +284,17 @@ def _check_settings(progress: GenerationProgress, request: GenerationRequest, al
         )
 
 
+def _check_mode(chronicle: Chronicle | None, config: ProjectConfig) -> None:
+    """The chronicle depends on the story mode (MC-2); a changed mode means regenerating."""
+    if chronicle is not None and chronicle.story_mode != config.story_mode:
+        raise GenerationError(
+            f"story_mode changed from {chronicle.story_mode} (chronicle.yaml) to "
+            f"{config.story_mode} (project.yaml). The chronicle depends on the mode: run "
+            "mb-generate with --redo-from 1 to make the story again in the new mode, or set "
+            "story_mode back."
+        )
+
+
 def _announce_complete(progress: GenerationProgress, chronicle: Chronicle | None) -> None:
     entries = len(chronicle.entries) if chronicle else 0
     log.info(
@@ -417,99 +305,129 @@ def _announce_complete(progress: GenerationProgress, chronicle: Chronicle | None
     )
 
 
+def recent_texts(chronicle: Chronicle) -> list[str]:
+    """The last posts of the chronicle, with the writer's name, for the next part's prompt."""
+    texts = [entry for entry in chronicle.entries if entry.kind in TEXT_KINDS]
+    return [
+        f"{chronicle.character_name(entry.character)}: {entry.text}"
+        for entry in texts[-RECENT_TEXTS:]
+    ]
+
+
+def log_usage(usage: list[UsageRecord], paths: ProjectPaths) -> None:
+    if not usage:
+        return
+    run_totals = totals(usage)
+    log.info(
+        "AI usage of this run: %d requests, %d input tokens, %d output tokens, "
+        "estimated %s USD (see %s)",
+        run_totals["requests"],
+        run_totals["input_tokens"],
+        run_totals["output_tokens"],
+        run_totals["estimated_usd"] if run_totals["estimated_usd"] is not None else "unknown",
+        paths.usage.name,
+    )
+
+
 def run_generator(
-    project_dir: str | Path,
+    project_dir: str,
     runner: StageRunner,
     now: Callable[[], datetime] = utc_now,
     *,
     redo_from: int | None = None,
     allow_mixed_settings: bool = False,
 ) -> RunResult:
-    """Run one part on a project folder. Appends it to chronicle.yaml and records the progress."""
+    """Run one unit of work on a project folder: a character regeneration step when one is due,
+    else the next part. Writes chronicle.yaml and records the progress."""
     paths = resolve_project_paths(project_dir)
-    request = _load_request(paths.generation_request)
+    config = _load_config(paths)
 
-    source_path = paths.root / request.source.document_path
+    source_path = paths.root / config.source.document_path
     source_text = read_source(source_path)
     log.info("source read: %s (%d characters)", source_path.name, len(source_text))
-    source_text = _from_start_marker(source_text, request.source.start_marker, source_path.name)
+    source_text = _from_start_marker(source_text, config.source.start_marker, source_path.name)
 
-    progress = _load_progress(paths, request, source_text)
+    progress = _load_progress(paths, config, source_text)
     if redo_from is not None:
         _rewind(paths, progress, redo_from)
     _check_chronicle_matches(paths, progress)
+    # Read and validated before any AI call, so a broken hand edit costs nothing.
+    existing = _load_chronicle(paths)
+    _check_mode(existing, config)
+
+    state = regeneration.pending(config, existing, progress)
+    if state is not None and existing is not None:
+        chronicle, usage = regeneration.run_step(
+            paths, config, source_text, progress, state, existing, runner, now
+        )
+        log_usage(usage, paths)
+        return RunResult(
+            complete=progress.complete, parts_run=0, chronicle=chronicle, usage=usage
+        )
 
     if progress.complete or is_exhausted(source_text, progress.source_offset):
         progress.complete = True
         if progress.parts:
             save_yaml_atomic(paths.progress, progress)
-        _announce_complete(progress, _load_chronicle(paths.chronicle))
+        _announce_complete(progress, existing)
         return RunResult(complete=True, parts_run=0, chronicle=None)
 
-    _check_settings(progress, request, allow_mixed_settings)
-    # Read and validated before any AI call, so a broken hand edit costs nothing.
-    existing = _load_chronicle(paths.chronicle)
+    _check_settings(progress, config, allow_mixed_settings)
 
     part = len(progress.parts) + 1
     start = progress.source_offset
-    end = next_part_end(source_text, start, request.generation.batch_source_chars)
-    part_text = source_text[start:end].strip()
-    log.info(
-        "part %d: source characters %d to %d of %d",
-        part,
-        start,
-        end,
-        len(source_text),
+    end = next_part_end(source_text, start, config.generation.batch_source_chars)
+    log.info("part %d: source characters %d to %d of %d", part, start, end, len(source_text))
+
+    knowledge_before = with_start_values(progress.knowledge, config)
+    ctx = PartContext(
+        config=config,
+        part=part,
+        part_text=source_text[start:end].strip(),
+        so_far=StorySoFar(
+            summary=progress.running_summary,
+            previous_plan=progress.previous_plan,
+            recent_texts=list(progress.recent_texts),
+        ),
+        knowledge=knowledge_before,
+        following=progress.following,
+        writers=config.character_ids,
     )
+    specs = stages_for(config.story_mode)
+    payloads, usage = run_stages(paths.root, specs, ctx, runner, now, paths.usage)
 
-    so_far = StorySoFar(
-        summary=progress.running_summary,
-        previous_plan=progress.previous_plan,
-        recent_texts=list(progress.recent_texts),
+    drafts = list(ctx.posts)
+    following, unfollowed = progress.following, progress.unfollowed
+    knowledge_after = ctx.knowledge_after or knowledge_before
+    if config.story_mode == "MM":
+        interaction_ctx = InteractionContext(
+            posts=ctx.posts,
+            context=[],
+            listed=ctx.listed,
+            knowledge=knowledge_after,
+            following=progress.following,
+            unfollowed=progress.unfollowed,
+            name_of=ctx.name_of,
+        )
+        result = process(cast(InteractionPlan, payloads["interactions"]), interaction_ctx)
+        drafts += result.drafts
+        following, unfollowed = result.following, result.unfollowed
+        for note in interaction_ctx.notes:
+            log.info("part %d: %s", part, note)
+    if not drafts:
+        raise GenerationError(f"part {part} produced no post; nothing was written")
+    # The model counts the part from 0s; the first post of the part is moved to 0s exactly.
+    first = min(draft.offset for draft in ctx.posts) if ctx.posts else timedelta(0)
+    drafts = shifted(drafts, -first)
+
+    base = part_base(existing, config)
+    labels = (
+        {c.id: c.regenerate for c in config.characters if c.regenerate} if part == 1 else None
     )
-    payloads: dict[str, BaseModel] = {}
-    usage: list[UsageRecord] = []
-    for number, spec in enumerate(STAGES, start=1):
-        log.info("")
-        log.info(
-            "--- part %d, stage %d of %d: %s started ---",
-            part,
-            number,
-            len(STAGES),
-            spec.name,
-        )
-        cache_path = part_cache_path(paths.root, part, spec.name)
-        cached = load_cache(cache_path, spec)
-        if cached is not None:
-            log.info("stage %s: cache hit (%s), AI call skipped", spec.name, cache_path.name)
-            payloads[spec.name] = cached
-            continue
-
-        model = getattr(request.generation.models, spec.model_key)
-        user_input = build_stage_input(spec, request, part_text, payloads, part, so_far)
-        log.info("stage %s: cache miss, AI call with model %s", spec.name, model)
-        log_verbose(
-            f"stage {spec.name}: input {len(user_input)} characters, prompt {spec.prompt_path.name}"
-        )
-
-        result = runner.run_stage(spec, user_input, model)
-        if result.usage:
-            # Recorded before the cache is written, so a call that is paid for is never lost.
-            record = make_record(now(), part, spec.name, result.model, result.usage)
-            append_usage(paths.usage, record)
-            usage.append(record)
-        write_cache(cache_path, spec, result.payload, result.model, result.parameters, now())
-        log.info(
-            "stage %s: done; model %s; settings %s; cache written (%s)",
-            spec.name,
-            result.model,
-            result.parameters,
-            cache_path.name,
-        )
-        payloads[spec.name] = result.payload
-
-    blog = cast(BlogGeneration, payloads["blog_generation"])
-    chronicle = validate_chronicle(merge_part(existing, request, blog, part, now()))
+    blog_notes = getattr(payloads["blog_generation"], "generator_notes", "")
+    chronicle = validate_chronicle(
+        merge_part(existing, config, drafts, part, now(), notes=blog_notes, labels=labels)
+    )
     save_yaml_atomic(paths.chronicle, chronicle)
     added = len(chronicle.entries) - (len(existing.entries) if existing else 0)
     log.info("chronicle written: %d entries (%s)", len(chronicle.entries), paths.chronicle.name)
@@ -523,35 +441,34 @@ def run_generator(
             source_end=end,
             entries_added=added,
             entry_id_before=existing.entries[-1].entry_id if existing else None,
-            summary_before=so_far.summary,
-            plan_before=so_far.previous_plan,
-            recent_before=so_far.recent_texts,
-            models=request.generation.models.model_dump(),
-            prompt_sha256={spec.name: prompt_fingerprint(spec) for spec in STAGES},
+            summary_before=ctx.so_far.summary,
+            plan_before=ctx.so_far.previous_plan,
+            recent_before=ctx.so_far.recent_texts,
+            offset_base=base,
+            knowledge_before=knowledge_before,
+            following_before=progress.following,
+            unfollowed_before=progress.unfollowed,
+            characters=config.character_ids,
+            models={
+                spec.name: getattr(config.generation.models, spec.model_key) for spec in specs
+            },
+            prompt_sha256={spec.name: prompt_fingerprint(spec) for spec in specs},
             generated_at=now(),
         )
     )
     progress.source_offset = end
     progress.running_summary = analysis.running_summary
     progress.previous_plan = plan.model_dump(mode="json")
-    progress.recent_texts = [entry.text for entry in chronicle.entries[-RECENT_TEXTS:]]
+    progress.recent_texts = recent_texts(chronicle)
+    progress.knowledge = knowledge_after
+    progress.following = following
+    progress.unfollowed = unfollowed
     progress.complete = is_exhausted(source_text, end)
     save_yaml_atomic(paths.progress, progress)
     log.info("progress saved: part %d done, source offset %d", part, end)
 
     if progress.complete:
         _announce_complete(progress, chronicle)
-    run_totals = totals(usage)
-    if usage:
-        log.info(
-            "AI usage of this run: %d requests, %d input tokens, %d output tokens, "
-            "estimated %s USD (see %s)",
-            run_totals["requests"],
-            run_totals["input_tokens"],
-            run_totals["output_tokens"],
-            run_totals["estimated_usd"] if run_totals["estimated_usd"] is not None else "unknown",
-            paths.usage.name,
-        )
-    return RunResult(
-        complete=progress.complete, parts_run=1, chronicle=chronicle, usage=usage
-    )
+    log_usage(usage, paths)
+    return RunResult(complete=progress.complete, parts_run=1, chronicle=chronicle, usage=usage)
+

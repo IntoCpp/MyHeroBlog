@@ -58,12 +58,12 @@ def test_invalid_field_is_named_in_the_message(tmp_path):
 def test_empty_file_reports_missing_fields_instead_of_crashing(tmp_path):
     """Checks that an empty YAML file gives a validation message, not a crash (None data).
 
-    Expected: a ValidationError that names the missing field "platform".
+    Expected: a ValidationError that names the missing field "characters".
     If it fails: load_yaml() passes None to Pydantic, or the empty-file case is not handled.
     """
     path = tmp_path / "project.yaml"
     path.write_text("", encoding="utf-8")
-    with pytest.raises(ValidationError, match="platform"):
+    with pytest.raises(ValidationError, match="characters"):
         load_yaml(path, ProjectConfig)
 
 

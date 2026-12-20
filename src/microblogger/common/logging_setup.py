@@ -90,15 +90,69 @@ def setup_logging(
     return logger
 
 
-def log_run_start(tool: str, mode: str, project_dir: str | Path) -> None:
-    """Write a header that marks the start of one run, so runs are easy to find in the log file."""
-    logger = logging.getLogger(LOGGER_NAME)
+# Pass as extra= to a log call that alone should not make a run write its header (MC-32).
+QUIET = {"quiet": True}
+
+
+def _header_lines(tool: str, mode: str, project_dir: str | Path) -> list[str]:
     rule = "=" * 72
-    logger.info("")
-    logger.info(rule)
-    logger.info("%s started: %s", tool, mode)
-    logger.info("project: %s", Path(project_dir).name)
-    logger.info(rule)
+    return ["", rule, f"{tool} started: {mode}", f"project: {Path(project_dir).name}", rule]
+
+
+def log_run_start(
+    tool: str, mode: str, project_dir: str | Path, *, deferred: bool = False
+) -> None:
+    """Write a header that marks the start of one run, so runs are easy to find in the log file.
+
+    deferred=True writes it only just before the first record that is not marked QUIET. A run
+    that logs only quiet lines (for example "nothing is due yet") then writes no header (MC-32).
+    """
+    logger = logging.getLogger(LOGGER_NAME)
+    lines = _header_lines(tool, mode, project_dir)
+    if not deferred:
+        for line in lines:
+            logger.info("%s", line)
+        return
+    # On the handlers, not the logger: a logger's filters do not see the records of its child
+    # loggers (microblogger.blogger...), and those reach the handlers too.
+    header = _DeferredHeader(logger, lines)
+    for handler in logger.handlers:
+        for existing in [f for f in handler.filters if isinstance(f, _DeferredHeader)]:
+            handler.removeFilter(existing)
+        handler.addFilter(header)
+
+
+class _DeferredHeader(logging.Filter):
+    """Holds the run header back until the first record that is not quiet.
+
+    One instance sits on every handler. The first record that some handler writes and that is
+    not quiet sends the header to every handler, once. The filter then stays in place but lets
+    everything through: removing it while the handler runs its filters would skip the next one
+    (the secret redactor).
+    """
+
+    def __init__(self, logger: logging.Logger, lines: list[str]) -> None:
+        super().__init__()
+        self._logger = logger
+        self._lines = lines
+        self._done = False
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if self._done or getattr(record, "quiet", False):
+            return True
+        shown = min((handler.level for handler in self._logger.handlers), default=0)
+        if record.levelno < shown:
+            return True  # a debug line that no handler writes (verbose is off)
+        self._done = True
+        for line in self._lines:
+            header = self._logger.makeRecord(
+                self._logger.name, logging.INFO, record.pathname, record.lineno, "%s", (line,),
+                None,
+            )
+            for handler in self._logger.handlers:
+                if header.levelno >= handler.level:
+                    handler.handle(header)
+        return True
 
 
 def log_verbose(text: str) -> None:

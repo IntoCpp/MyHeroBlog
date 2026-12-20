@@ -7,8 +7,9 @@ from microblogger.generator.validation import validate_chronicle
 
 def _data(entries, max_post_length=300):
     return {
-        "schema_version": 1,
-        "story": {"id": "story-1", "title": "A Story", "character_name": "Della"},
+        "schema_version": 2,
+        "story": {"id": "story-1", "title": "A Story"},
+        "characters": [{"id": "della", "name": "Della"}],
         "generated_at": "2026-12-04T09:00:00+00:00",
         "content": {"language": "en", "max_post_length": max_post_length},
         "entries": entries,
@@ -16,7 +17,7 @@ def _data(entries, max_post_length=300):
 
 
 def _entry(entry_id, offset, text="Short text."):
-    return {"entry_id": entry_id, "publish_after": offset, "text": text}
+    return {"entry_id": entry_id, "character": "della", "publish_after": offset, "text": text}
 
 
 def test_valid_chronicle_is_returned_as_a_model():
@@ -80,7 +81,7 @@ def test_schema_problem_is_reported_as_generation_error():
     If it fails: the Pydantic error escapes unwrapped, and the pipeline's error handling misses it.
     """
     data = _data([_entry("e-0001", "0s")])
-    data["story"] = {"id": "story-1", "title": "", "character_name": "Della"}
+    data["story"] = {"id": "story-1", "title": ""}
 
     with pytest.raises(GenerationError, match="generated chronicle is not valid"):
         validate_chronicle(data)

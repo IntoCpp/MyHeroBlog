@@ -557,3 +557,36 @@ def test_delete_posts_stops_when_the_account_cannot_be_listed(project_dir, make_
     assert account.deleted == []
     assert ledger_path.read_bytes() == before
     assert "could not list the posts of the account" in _log(project_dir)
+
+
+# --- short log (MC-32) -----------------------------------------------------------------------
+
+
+def test_idle_run_writes_one_line_and_no_header(project_dir, make_publisher):
+    """Checks MC-32: a publish run with nothing due writes one log line and no run header.
+
+    Setup: origin far in the future; two runs.
+    Expected: the log has exactly two lines, both "nothing is due yet"; no "mb-blog started".
+    If it fails: a line in the publish path lost extra=QUIET, or log_run_start() is no longer
+    deferred in publish mode; a scheduled task would fill the log with headers.
+    """
+    _set_project(project_dir, dry_run=False, origin="2099-01-01T00:00:00Z")
+    for _ in range(2):
+        assert main([str(project_dir)], publisher=make_publisher()) == 0
+    lines = _log(project_dir).splitlines()
+    assert len(lines) == 2
+    assert all("nothing is due yet" in line for line in lines)
+
+
+def test_run_that_publishes_writes_the_header_first(project_dir, make_publisher):
+    """Checks MC-32: when a run does something, the header comes before its first line.
+
+    Expected: "mb-blog started" appears once, before "published e-0001".
+    If it fails: the deferred header filter (common/logging_setup.py) does not see the records
+    of the child logger microblogger.blogger, or writes the header after the record.
+    """
+    _set_project(project_dir, dry_run=False, origin=ORIGIN_PAST)
+    assert main([str(project_dir)], publisher=make_publisher()) == 0
+    text = _log(project_dir)
+    assert text.count("mb-blog started") == 1
+    assert text.index("mb-blog started") < text.index("published e-0001")

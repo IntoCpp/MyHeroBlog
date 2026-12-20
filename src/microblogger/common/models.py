@@ -58,12 +58,19 @@ DEFAULT_MODEL = "gpt-4o"
 
 
 class _Contract(BaseModel):
-    """Base for top-level files. Every file carries schema_version 1 in Phase 1."""
+    """Base for top-level files that carry schema_version 1."""
 
     schema_version: Literal[1]
 
 
-# --- Generation Request (generation-request.yaml) ---------------------------------------
+class _ContractV2(BaseModel):
+    """Base for the files changed by revision 4 (multi-character blogging): schema_version 2."""
+
+    schema_version: Literal[2]
+
+
+# --- Project Configuration, story part (project.yaml) ------------------------------------
+# Revision 4 merged the Generation Request into project.yaml. These sections keep their names.
 
 
 class StoryInfo(BaseModel):
@@ -95,10 +102,65 @@ class SourceInfo(BaseModel):
         return value
 
 
-class CharacterInfo(BaseModel):
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+StoryMode = Literal["SS", "SM", "MM"]
+InteractionLevel = Literal["low", "normal", "high"]
+DEFAULT_SERVICE_URL = "https://bsky.social"
+
+
+def _check_env_name(value: str) -> str:
+    # The message deliberately does not repeat the value: a mistyped secret must not reach the logs.
+    if not ENV_NAME.match(value):
+        raise ValueError(
+            "must be the name of an environment variable (letters, digits and underscores); "
+            "put the value in the environment or in .env, not in project.yaml"
+        )
+    return value
+
+
+class CharacterConfig(BaseModel):
+    """One blogger character: who they are, and the names of their account variables (MC-6)."""
+
+    # Pydantic error text would otherwise repeat the rejected input, which could be a password.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    id: str = Field(min_length=1)
     name: str = Field(min_length=1)
     identity: str = ""
     perspective: str = "first_person"
+    handle_env: str = Field(min_length=1)
+    app_password_env: str = Field(min_length=1)
+    service_url: str = DEFAULT_SERVICE_URL
+    # A label. When it differs from the one stored in the chronicle, the character is regenerated
+    # once (MC-21). The tool never writes it back.
+    regenerate: str | None = None
+    # What this character knows before the source begins: other character id -> relationship.
+    knows_at_start: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _id_is_url_safe(cls, value: str) -> str:
+        if not URL_SAFE_ID.match(value):
+            raise ValueError(f"'{value}' is not URL-safe; use letters, digits, '-' or '_'")
+        return value
+
+    @field_validator("handle_env", "app_password_env")
+    @classmethod
+    def _is_variable_name(cls, value: str) -> str:
+        return _check_env_name(value)
+
+    @field_validator("regenerate", mode="before")
+    @classmethod
+    def _label_is_text(cls, value: Any) -> Any:
+        # YAML reads 1 or 2026-12-18 as a number or a date; the label is compared as text.
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    def account_key(self) -> tuple[str, str, str]:
+        """The account settings. Two characters with the same key share one account."""
+        return (self.handle_env, self.app_password_env, self.service_url)
 
 
 class ScheduleInfo(BaseModel):
@@ -126,12 +188,27 @@ class ContentInfo(BaseModel):
     writing_style: str = ""
     guidelines: list[str] = Field(default_factory=list)
     max_post_length: int = Field(default=300, ge=1)
+    # Room kept for the SM name prefix and the MM handles, which are added at publish time.
+    # The generator asks for posts of at most max_post_length - link_buffer characters (MC-11).
+    link_buffer: int = Field(default=50, ge=0)
+
+    @model_validator(mode="after")
+    def _buffer_leaves_room(self) -> "ContentInfo":
+        if self.link_buffer >= self.max_post_length:
+            raise ValueError("content.link_buffer must be smaller than content.max_post_length")
+        return self
+
+    @property
+    def generation_length(self) -> int:
+        """The length the generator asks for: max_post_length - link_buffer."""
+        return self.max_post_length - self.link_buffer
 
 
 class StageModels(BaseModel):
     chapter_analysis: str = Field(default=DEFAULT_MODEL, min_length=1)
     story_planning: str = Field(default=DEFAULT_MODEL, min_length=1)
     blog_generation: str = Field(default=DEFAULT_MODEL, min_length=1)
+    interactions: str = Field(default=DEFAULT_MODEL, min_length=1)
 
 
 class GenerationInfo(BaseModel):
@@ -143,22 +220,23 @@ class GenerationInfo(BaseModel):
     batch_source_chars: int = Field(default=20000, ge=1000)
 
 
-class GenerationRequest(_Contract):
-    story: StoryInfo
-    source: SourceInfo
-    character: CharacterInfo
-    schedule: ScheduleInfo
-    content: ContentInfo = Field(default_factory=ContentInfo)
-    generation: GenerationInfo = Field(default_factory=GenerationInfo)
-
-
 # --- Story Chronicle (chronicle.yaml) --------------------------------------------------
+
+EntryKind = Literal["post", "reply", "quote", "repost", "like", "follow", "unfollow"]
+TEXT_KINDS = ("post", "reply", "quote")  # kinds that carry a text
+TARGET_KINDS = ("reply", "quote", "repost", "like")  # kinds that point to an earlier entry
+CHARACTER_TARGET_KINDS = ("follow", "unfollow")  # kinds that point to a character
+LINKED_KINDS = ("reply", "quote", "repost", "like", "follow", "unfollow")  # MM mode only
 
 
 class ChronicleStory(BaseModel):
     id: str = Field(min_length=1)
     title: str = Field(min_length=1)
-    character_name: str = Field(min_length=1)
+
+
+class ChronicleCharacter(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
 
 
 class ChronicleContent(BaseModel):
@@ -168,14 +246,34 @@ class ChronicleContent(BaseModel):
 
 class ChronicleEntry(BaseModel):
     entry_id: str = Field(min_length=1)
+    character: str = Field(min_length=1)
+    kind: EntryKind = "post"
     publish_after: Duration
-    text: str = Field(min_length=1)
+    text: str | None = None
+    target: str | None = None  # entry_id of the entry a reaction points to
+    target_character: str | None = None  # character id of a follow or unfollow
     in_story_time: str | None = None
     notes: str | None = None
 
+    @model_validator(mode="after")
+    def _fields_match_kind(self) -> "ChronicleEntry":
+        if self.kind in TEXT_KINDS and not (self.text or "").strip():
+            raise ValueError(f"entry '{self.entry_id}' is a {self.kind} and needs a text")
+        if self.kind not in TEXT_KINDS and self.text:
+            raise ValueError(f"entry '{self.entry_id}' is a {self.kind}; it has no text")
+        if self.kind in TARGET_KINDS and not self.target:
+            raise ValueError(f"entry '{self.entry_id}' is a {self.kind} and needs a target")
+        if self.kind in CHARACTER_TARGET_KINDS and not self.target_character:
+            raise ValueError(
+                f"entry '{self.entry_id}' is a {self.kind} and needs a target_character"
+            )
+        return self
 
-class Chronicle(_Contract):
+
+class Chronicle(_ContractV2):
     story: ChronicleStory
+    story_mode: StoryMode = "SS"
+    characters: list[ChronicleCharacter] = Field(default_factory=list)
     generated_at: AwareDatetime
     content: ChronicleContent = Field(default_factory=ChronicleContent)
     generator: dict[str, Any] | None = None
@@ -188,7 +286,21 @@ class Chronicle(_Contract):
         _check_unique_ids(self.entries)
         _check_offsets(self.entries)
         _check_lengths(self.entries, self.content.max_post_length)
+        _check_characters(self.entries, self.characters)
+        _check_targets(self.entries)
         return self
+
+    def character_name(self, character_id: str) -> str:
+        """The name of a character listed in the chronicle, or the id when it is not listed."""
+        for character in self.characters:
+            if character.id == character_id:
+                return character.name
+        return character_id
+
+    def regenerated_labels(self) -> dict[str, str]:
+        """The last regenerate label used for each character (generator.regenerated, MC-21)."""
+        labels = (self.generator or {}).get("regenerated") or {}
+        return {str(key): str(value) for key, value in labels.items()}
 
 
 def _check_unique_ids(entries: list[ChronicleEntry]) -> None:
@@ -216,39 +328,59 @@ def _check_lengths(entries: list[ChronicleEntry], limit: int | None) -> None:
     if limit is None:
         return
     for entry in entries:
-        if len(entry.text) > limit:
+        if entry.text is not None and len(entry.text) > limit:
             raise ValueError(
                 f"entry '{entry.entry_id}' has {len(entry.text)} characters; the limit is {limit}"
             )
 
 
-# --- Project Configuration (project.yaml) ----------------------------------------------
-
-
-ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-class AccountConfig(BaseModel):
-    """Names of the environment variables that hold the credentials (never the values)."""
-
-    # Pydantic error text would otherwise repeat the rejected input, which could be a password.
-    model_config = ConfigDict(hide_input_in_errors=True)
-
-    handle_env: str = Field(min_length=1)
-    app_password_env: str = Field(min_length=1)
-    service_url: str = "https://bsky.social"
-
-    @field_validator("handle_env", "app_password_env")
-    @classmethod
-    def _is_variable_name(cls, value: str) -> str:
-        # The message deliberately does not repeat the value: a mistyped secret must not reach
-        # the logs.
-        if not ENV_NAME.match(value):
+def _check_characters(entries: list[ChronicleEntry], characters: list[ChronicleCharacter]) -> None:
+    """Every entry's character, and every follow target, is listed in the chronicle."""
+    ids = [character.id for character in characters]
+    if len(set(ids)) != len(ids):
+        raise ValueError("the chronicle lists a character id twice")
+    known = set(ids)
+    for entry in entries:
+        if entry.character not in known:
             raise ValueError(
-                "must be the name of an environment variable (letters, digits and underscores); "
-                "put the value in the environment or in .env, not in project.yaml"
+                f"entry '{entry.entry_id}' has character '{entry.character}', which is not in "
+                "the chronicle's characters list"
             )
-        return value
+        if entry.target_character is not None:
+            if entry.target_character not in known:
+                raise ValueError(
+                    f"entry '{entry.entry_id}' targets character '{entry.target_character}', "
+                    "which is not in the chronicle's characters list"
+                )
+            if entry.target_character == entry.character:
+                raise ValueError(f"entry '{entry.entry_id}' targets its own character")
+
+
+def _check_targets(entries: list[ChronicleEntry]) -> None:
+    """A reaction points to an earlier entry that has a text, written by another character."""
+    seen: dict[str, ChronicleEntry] = {}
+    for entry in entries:
+        if entry.target is not None:
+            target = seen.get(entry.target)
+            if target is None:
+                raise ValueError(
+                    f"entry '{entry.entry_id}' targets '{entry.target}', which is not an earlier "
+                    "entry of the chronicle"
+                )
+            if target.kind not in TEXT_KINDS:
+                raise ValueError(
+                    f"entry '{entry.entry_id}' targets '{entry.target}', a {target.kind}; only "
+                    "posts, replies and quotes can be targets"
+                )
+            if target.character == entry.character:
+                raise ValueError(
+                    f"entry '{entry.entry_id}' reacts to '{entry.target}', a post of the same "
+                    "character"
+                )
+        seen[entry.entry_id] = entry
+
+
+# --- Project Configuration, publishing part (project.yaml) --------------------------------
 
 
 class PublishingConfig(BaseModel):
@@ -263,9 +395,21 @@ class PublishingConfig(BaseModel):
         return value
 
 
-class ProjectConfig(_Contract):
-    platform: str
-    account: AccountConfig
+class ProjectConfig(_ContractV2):
+    """project.yaml: every setting of a project (revision 4 merged the Generation Request in).
+
+    Read only through common/project.py (load_project), which also applies the story-mode rules.
+    """
+
+    story_mode: StoryMode
+    story: StoryInfo
+    source: SourceInfo
+    characters: list[CharacterConfig] = Field(min_length=1)
+    interaction_level: InteractionLevel = "normal"
+    schedule: ScheduleInfo
+    content: ContentInfo = Field(default_factory=ContentInfo)
+    generation: GenerationInfo = Field(default_factory=GenerationInfo)
+    platform: str = "bluesky"
     publishing: PublishingConfig = Field(default_factory=PublishingConfig)
     # True makes mb-blog write debug lines, as if -v were given (blogger/cli.py).
     verbose: bool = False
@@ -284,6 +428,16 @@ class ProjectConfig(_Contract):
             )
         return value
 
+    def character(self, character_id: str) -> CharacterConfig | None:
+        for character in self.characters:
+            if character.id == character_id:
+                return character
+        return None
+
+    @property
+    def character_ids(self) -> list[str]:
+        return [character.id for character in self.characters]
+
 
 # --- Publication Ledger (publication-ledger.yaml) ---------------------------------------
 
@@ -294,7 +448,11 @@ class LedgerEntry(BaseModel):
     status: LedgerStatus = "unpublished"
     published_at: AwareDatetime | None = None
     platform: str | None = None
+    character: str | None = None
+    # Post, reply, quote: the post URI. Like, repost, follow: the URI of that record.
     platform_post_id: str | None = None
+    # The content id of a post. Replies, quotes, likes and reposts that point to it need it.
+    platform_post_cid: str | None = None
     # Set when --delete-posts removed the post from the platform. The entry stays "published",
     # so a publish run never posts it again.
     deleted_at: AwareDatetime | None = None
@@ -315,7 +473,7 @@ class Ledger(_Contract):
 
 
 class CacheFile(_Contract):
-    stage: Literal["chapter_analysis", "story_planning", "blog_generation"]
+    stage: Literal["chapter_analysis", "story_planning", "blog_generation", "interactions"]
     model: str = Field(min_length=1)
     parameters: dict[str, Any] = Field(default_factory=dict)
     generated_at: AwareDatetime
@@ -332,6 +490,15 @@ class PartRecord(BaseModel):
     source_start: int = Field(ge=0)
     source_end: int = Field(ge=0)
     entries_added: int = Field(ge=0)
+    # Offset where the part starts in the chronicle. Entries at or after it belong to this part
+    # or a later one; --redo-from and the crash repair cut the chronicle here (design §16.2).
+    offset_base: Duration = timedelta(0)
+    # Who knew whom, and who followed whom, before the part (generator/knowledge.py).
+    knowledge_before: dict[str, dict[str, str]] = Field(default_factory=dict)
+    following_before: dict[str, list[str]] = Field(default_factory=dict)
+    unfollowed_before: dict[str, list[str]] = Field(default_factory=dict)
+    # The blogger characters of this part.
+    characters: list[str] = Field(default_factory=list)
     entry_id_before: str | None = None
     summary_before: str = ""
     plan_before: dict[str, Any] | None = None
@@ -339,6 +506,21 @@ class PartRecord(BaseModel):
     models: dict[str, str] = Field(default_factory=dict)
     prompt_sha256: dict[str, str] = Field(default_factory=dict)
     generated_at: AwareDatetime
+
+
+class RegenerationState(BaseModel):
+    """A character being regenerated part by part (MC-21, MC-22)."""
+
+    character: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    next_part: int = Field(default=1, ge=1)
+    # Carried from one regenerated part to the next: what the character knows (known -> relation)
+    # and whom they follow, and the same seen from the others (knower -> relation, followers).
+    knowledge: dict[str, str] = Field(default_factory=dict)
+    following: list[str] = Field(default_factory=list)
+    known_by: dict[str, str] = Field(default_factory=dict)
+    followers: list[str] = Field(default_factory=list)
+    unfollowed: list[str] = Field(default_factory=list)
 
 
 class GenerationProgress(_Contract):
@@ -353,6 +535,12 @@ class GenerationProgress(_Contract):
     previous_plan: dict[str, Any] | None = None
     recent_texts: list[str] = Field(default_factory=list)
     parts: list[PartRecord] = Field(default_factory=list)
+    # Who knows whom (knower -> known -> relationship) and who follows whom, after the last part.
+    knowledge: dict[str, dict[str, str]] = Field(default_factory=dict)
+    following: dict[str, list[str]] = Field(default_factory=dict)
+    # Pairs (follower -> followed) that the story unfollowed on purpose; no automatic re-follow.
+    unfollowed: dict[str, list[str]] = Field(default_factory=dict)
+    regenerations: list[RegenerationState] = Field(default_factory=list)
 
 
 # --- Generation usage (generation-usage.yaml) --------------------------------------------

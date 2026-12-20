@@ -1,12 +1,14 @@
 # common
 
-Code shared by both utilities: the file contracts, file I/O, durations, the source reader, logging, `.env` loading, the clock, and the error types.
+Code shared by both utilities: the file contracts, the project loader, mention placeholders, file I/O, durations, the source reader, logging, `.env` loading, the clock, and the error types.
 
 | Module | Purpose |
 | --- | --- |
 | `errors.py` | Exception types. Each one maps to exit code 1; argparse errors use 2. |
 | `durations.py` | Parses `0s`, `12h`, `1d` and other duration strings; formats them back. |
-| `models.py` | Pydantic models for the Generation Request, Story Chronicle, Project Configuration, Publication Ledger, generator cache, progress, and usage files. Rule checks from requirements §7 live here. |
+| `models.py` | Pydantic models for the Project Configuration (with the characters), Story Chronicle, Publication Ledger, generator cache, progress, and usage files. Rule checks from requirements §7 and §15 live here. |
+| `project.py` | `load_project`: the one reader of `project.yaml`, used by every tool. Refuses the revision-3 format with a hint, then checks the rules that span the file (`check_project`: unique ids, story mode against the characters). `missing_credentials`: the account variables that are not set. |
+| `mentions.py` | The `@{id}` placeholder pattern and helpers: the ids a text mentions, replace placeholders, keep only allowed ones. |
 | `files.py` | `load_yaml` (validates and names the field on error), `save_yaml_atomic` (temp file plus replace), `resolve_project_paths`. |
 | `source.py` | `read_source`: plain text (UTF-8) or EPUB (reading order, markup removed). |
 | `logging_setup.py` | `setup_logging` (console and file), `log_verbose` (debug lines, shown only with `-v`), and the redaction filter. |
@@ -15,7 +17,7 @@ Code shared by both utilities: the file contracts, file I/O, durations, the sour
 
 Tests for this package are in `tests/common/`.
 
-Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 so that both utilities share them.
+Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 so that both utilities share them. Revision 4 (multi-character blogging) merged the Generation Request into `ProjectConfig` and added `project.py` and `mentions.py` (design §16).
 
 ---
 
@@ -25,17 +27,17 @@ Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 s
 
 ### 4.1 Data models (`common/models.py`)
 
-One pydantic model per contract. Each model sets `schema_version: Literal[1]` and `extra="ignore"`.
+One pydantic model per contract. Each model sets `extra="ignore"`. `ProjectConfig` and `Chronicle` use `schema_version: Literal[2]` (revision 4); the other files stay at 1.
 
 | Model | File | Key validation (requirements ref.) |
 | --- | --- | --- |
-| `GenerationRequest` | `generation-request.yaml` | `story.id` URL-safe; `source.document_path` required, extension `.txt` or `.epub`; at least one of `frequency` / `max_posts_per_calendar_day`; `models` values non-empty if present; `allow_research` defaults false (§7.1). |
-| `Chronicle` | `chronicle.yaml` | `entry_id` unique; `text` non-empty and ≤ `max_post_length` when present; first `publish_after` is zero; offsets non-decreasing in file order (§7.2). |
-| `LedgerEntry` | ledger entry | `deleted_at` is set when `--delete-posts` removed the post; the entry stays `published`. |
-| `ProjectConfig` | `project.yaml` | `platform == "bluesky"`; `publishing.origin` optional at load time, required by a normal publish run; `dry_run` default false (§7.3, BL-10); `verbose` default false; `mb-blog` uses it as if `-v` were given. |
+| `ProjectConfig` | `project.yaml` | Everything the Generation Request held (§7.1: `story.id` URL-safe; `source.document_path` `.txt` or `.epub`; `frequency` or `max_posts_per_calendar_day`; non-empty `models`, now with `interactions`; `allow_research` false) and the publishing settings (§7.3: `platform == "bluesky"`; `publishing.origin` required by a publish run only; `dry_run`, `verbose`, auto-continue). Revision 4: `story_mode` (`SS`, `SM`, `MM`), `characters` (at least one), `interaction_level` (`low`, `normal`, `high`), `content.link_buffer` (default 50, below `max_post_length`; `generation_length` is the difference). Rules that span the file are in `project.py`. |
+| `CharacterConfig` | one entry of `characters` | `id` URL-safe; `handle_env` and `app_password_env` must look like variable names (a value is refused without echoing it); `service_url`; `regenerate` label (any scalar, kept as text); `knows_at_start` (character id → relationship). `account_key()` groups characters that share an account. |
+| `Chronicle` | `chronicle.yaml` | `story_mode` and `characters` (id, name); `entry_id` unique; first `publish_after` is zero; offsets non-decreasing in file order (§7.2). Each entry has a `character` (listed in `characters`) and a `kind`: `post`, `reply`, `quote` (with `text`, ≤ `max_post_length`), `like`, `repost` (no text), `follow`, `unfollow` (a `target_character`). `reply`, `quote`, `like`, `repost` name an earlier `target` of another character, which must be a post, reply or quote (MC-20). `regenerated_labels()` reads `generator.regenerated`. |
+| `LedgerEntry` | ledger entry | `deleted_at` is set when `--delete-posts` removed the record; the entry stays `published`. `character` and `platform_post_cid` (revision 4): the CID is needed to reply to, quote, like or repost the post. |
 | `Ledger` | `publication-ledger.yaml` | `story_id` string; `time_adjustment` duration (default `0s`); entries keyed by `entry_id`; status enum `unpublished`, `published`, `failed` (§7.4). Each entry has `attempts`, `last_error`, and `error_permanent` (true when the last failure cannot be fixed by a retry; §6.4). |
 | `CacheFile` | `cache-part-NNN-*.yaml` | `stage` enum; `model`, `parameters` (settings used for the AI call), `generated_at`; `payload` validated against the stage's payload model (§5.3). |
-| `GenerationProgress`, `PartRecord` | `generation-progress.yaml` | Source offset, completion, the story so far, and one record per finished part (generator readme §5.8). |
+| `GenerationProgress`, `PartRecord`, `RegenerationState` | `generation-progress.yaml` | Source offset, completion, the story so far, who knows and follows whom, the regenerations in progress, and one record per finished part with the state before it (offset base, knowledge, follows, characters), so a part can be made again (generator readme §5.8). |
 | `UsageFile`, `UsageRecord` | `generation-usage.yaml` | One record per AI call with the token counts and the estimated cost (generator readme §5.8). |
 
 Durations: a `Duration` type parses `"0s"`, `"12h"`, `"1d"`, `"48h"` into `timedelta`.
@@ -58,6 +60,7 @@ Atomic write on Windows: `os.replace` is atomic on the same volume and works on 
   - File handler appending to `generator.log` or `blogger.log` in the project folder (UTF-8). It also accepts DEBUG only when `-v` is given.
   - A `RedactingFilter` that masks any value from environment variables named in `ProjectConfig` (app password, tokens) and common secret patterns (BL-26).
 - `mask_secrets(text, secrets)`: replaces known secret values with `***`. Used by the filter and by the Bluesky adapter for error messages.
+- `log_run_start(tool, mode, project_dir, deferred=False)`: the run header. With `deferred=True` (publish runs) the header is held back by a filter on each handler until the first record that is not marked `extra=QUIET`; a run that logs only quiet lines writes one line and no header (MC-32). The filter sits on the handlers, not on the logger, because a logger's filters do not see the records of its child loggers.
 - `log_verbose(text)`: the only way verbose debug lines are emitted. It logs at DEBUG level. Because both handlers accept DEBUG only with `-v`, it writes to the console and to the log file only when verbose is on (CLI-3). Raw `print` is not used for debug output.
 - Errors are logged at ERROR level so they always reach the console and the file (NFR-8, ERR-6). The console handler is always at least WARNING.
 

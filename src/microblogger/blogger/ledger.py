@@ -54,13 +54,17 @@ class LedgerFile:
         post_id: str | None,
         published_at: datetime,
         attempts: int,
+        cid: str | None = None,
+        character: str | None = None,
     ) -> None:
         previous = self.get(entry_id)
         self.ledger.entries[entry_id] = LedgerEntry(
             status="published",
             published_at=published_at,
             platform=platform,
+            character=character,
             platform_post_id=post_id,
+            platform_post_cid=cid,
             attempts=previous.attempts + attempts,
             last_error=None,
             error_permanent=False,
@@ -72,6 +76,7 @@ class LedgerFile:
             status="failed",
             published_at=None,
             platform=previous.platform,
+            character=previous.character,
             platform_post_id=None,
             attempts=previous.attempts + attempts,
             last_error=message,

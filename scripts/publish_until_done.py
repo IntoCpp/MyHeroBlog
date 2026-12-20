@@ -20,13 +20,14 @@ from pathlib import Path
 
 from microblogger.blogger.cli import continue_story
 from microblogger.blogger.cli import main as run_blogger
-from microblogger.blogger.config import load_project_config
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.scheduler import next_entry
+from microblogger.blogger.selection import publishable
 from microblogger.common.env import load_dotenv_file
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import load_yaml, resolve_project_paths
 from microblogger.common.models import Chronicle
+from microblogger.common.project import load_project
 
 DEFAULT_INTERVAL_SECONDS = 60
 EXIT_OK = 0
@@ -51,9 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
 def _ledger_state(project_dir: Path):
     """Return the next entry to publish (None when all are published) and its ledger state."""
     paths = resolve_project_paths(project_dir)
+    config = load_project(paths)
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
-    entry = next_entry(chronicle, ledger)
+    entry = next_entry(publishable(chronicle, config), ledger)
     if entry is None:
         return None, None
     return entry, ledger.get(entry.entry_id)
@@ -68,7 +70,7 @@ def _next_entry_or_continue(project_dir: Path):
     if entry is None:
         load_dotenv_file()  # the API key is needed if a part is generated (mb-blog loads it too)
         paths = resolve_project_paths(project_dir)
-        config = load_project_config(paths)
+        config = load_project(paths)
         if config.auto_continue:
             print("No entries left to publish. Checking whether the next part is needed.")
             continue_story(paths, config)
@@ -77,7 +79,7 @@ def _next_entry_or_continue(project_dir: Path):
 
 
 def _check_real_run(project_dir: Path) -> None:
-    config = load_project_config(resolve_project_paths(project_dir))
+    config = load_project(resolve_project_paths(project_dir))
     if config.publishing.dry_run:
         raise MicroBloggerError(
             "project.yaml has publishing.dry_run: true, so this would not post anything. "
@@ -167,7 +169,7 @@ def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep, ask=i
             )
             return code
 
-        print(f"Next entry {entry.entry_id}. Waiting {interval} seconds before the next run.")
+        # No print here: mb-blog already logs one line per run (short log, MC-32).
         sleep(interval)
 
 

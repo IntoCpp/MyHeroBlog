@@ -78,7 +78,6 @@ class ProjectPaths:
     """Standard file names inside one project folder (requirements §4)."""
 
     root: Path
-    generation_request: Path
     chronicle: Path
     project_config: Path
     ledger: Path
@@ -95,7 +94,6 @@ def resolve_project_paths(project_dir: str | Path) -> ProjectPaths:
         raise FileMissingError(f"project folder not found: {root}")
     return ProjectPaths(
         root=root,
-        generation_request=root / "generation-request.yaml",
         chronicle=root / "chronicle.yaml",
         project_config=root / "project.yaml",
         ledger=root / "publication-ledger.yaml",
@@ -106,6 +104,10 @@ def resolve_project_paths(project_dir: str | Path) -> ProjectPaths:
     )
 
 
-def part_cache_path(root: Path, part: int, stage_name: str) -> Path:
-    """Cache file of one stage in one part, e.g. cache-part-001-chapter-analysis.yaml."""
-    return Path(root) / f"cache-part-{part:03d}-{stage_name.replace('_', '-')}.yaml"
+def part_cache_path(root: Path, part: int, stage_name: str, suffix: str = "") -> Path:
+    """Cache file of one stage in one part, e.g. cache-part-001-chapter-analysis.yaml.
+
+    suffix names a regeneration (design §16.4), e.g. "-regen-jim-v1".
+    """
+    stage = stage_name.replace("_", "-")
+    return Path(root) / f"cache-part-{part:03d}-{stage}{suffix}.yaml"

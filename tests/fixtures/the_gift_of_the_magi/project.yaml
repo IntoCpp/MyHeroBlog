@@ -1,11 +1,44 @@
-schema_version: 1
+schema_version: 2
+story_mode: SS                          # SS | SM | MM (see the README, "Story modes")
+story:
+  id: "gift-of-the-magi-della"   # stable slug; used in chronicle metadata
+  title: "The Gift of the Magi"
+  description: "Della's Christmas Eve in the $8 flat."
+source:
+  document_path: "./TheGiftOfTheMagi.txt"  # required; dedicated file in the project folder
+characters:
+  - id: della
+    name: "Della"
+    identity: "Della Dillingham Young; young wife in a poor New York flat, Christmas Eve."
+    perspective: "first_person"
+    handle_env: BLUESKY_HANDLE_FOR_TES_A          # set in the environment; do not put secrets in this file
+    app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_A
+    service_url: "https://bsky.social"    # optional override
+schedule:
+  # Offsets in the chronicle, not wall-clock dates. Time zero = first post.
+  # allowed_hours is used only by the Generator when choosing offsets.
+  timezone: "UTC"
+  frequency: "12h"                      # duration between slots, e.g. 12h, 1d
+  max_posts_per_calendar_day: 3         # optional cap per calendar day of the offset timeline
+  allowed_hours: [8, 12, 18]            # optional; hours in timezone; generation only
+content:
+  language: "en"
+  writing_style: "Warm, impulsive, intimate; period flavor of O. Henry without pastiche overload."
+  guidelines:
+    - "Do not spoil events beyond the current in-story moment."
+    - "Do not invent facts absent from the source document."
+  max_post_length: 300
+  link_buffer: 50
+generation:
+  # One model per stage. Omitted keys default to gpt-4o.
+  models:
+    chapter_analysis: "gpt-4o"
+    story_planning: "gpt-4o"
+    blog_generation: "gpt-4o"
+    interactions: "gpt-4o"
+  allow_research: false
 platform: bluesky
-account:
-  handle_env: BLUESKY_HANDLE_FOR_TES_A          # set in the environment; do not put secrets in this file
-  app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_A
-  service_url: "https://bsky.social"    # optional override
 publishing:
   # Wall-clock time zero. Entry due time = origin + publish_after.
   origin: "2026-12-10T08:00:00Z"
-  max_lateness: "48h"                   # optional; null = publish all overdue
   dry_run: true                         # sample project defaults to dry-run; no live posts

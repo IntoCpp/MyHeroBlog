@@ -22,13 +22,15 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mb-generate",
         description=(
             "Generate the next part of the story chronicle for one project folder. Reads "
-            "generation-request.yaml and the source document, runs the three AI stages on the "
-            "next part of the source (stages with a cache file are reused), appends the part to "
-            "chronicle.yaml, and records the progress. Run again to continue; the story is "
-            "complete when the whole source is used."
+            "project.yaml and the source document, runs the AI stages on the next part of the "
+            "source (three stages, plus the interactions stage in MM mode; stages with a cache "
+            "file are reused), appends the part to chronicle.yaml, and records the progress. "
+            "When a character's regenerate label changed, the run regenerates one part of that "
+            "character instead. Run again to continue; the story is complete when the whole "
+            "source is used."
         ),
     )
-    parser.add_argument("project_dir", help="project folder that contains generation-request.yaml")
+    parser.add_argument("project_dir", help="project folder that contains project.yaml")
     parser.add_argument(
         "-v",
         "--verbose",

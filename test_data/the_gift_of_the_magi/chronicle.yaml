@@ -1,49 +1,256 @@
-schema_version: 1
+schema_version: 2
 story:
   id: gift-of-the-magi-della
   title: The Gift of the Magi
-  character_name: Della
-generated_at: '2026-12-05T00:45:42.284768Z'
+story_mode: MM
+characters:
+- id: della
+  name: Della
+- id: jim
+  name: Jim
+generated_at: '2026-12-19T01:37:41.474570Z'
 content:
   language: en
   max_post_length: 300
 generator:
-  notes: ''
+  notes: 'part 1:'
+  last_part:
+    part: 1
+    offset_base: 0s
 entries:
 - entry_id: e-0001
+  character: della
+  kind: post
   publish_after: 0s
-  text: $1.87. That’s all I have to my name. I’ve counted it thrice, hoping for a
-    miracle. Christmas Eve, and I can’t buy Jim a gift. Tears fall, but what can they
-    buy?
-  in_story_time: Morning
+  text: Just counted my savings. $1.87. How can I make a Christmas worthy of @{jim}
+    with so little?
+  target: null
+  target_character: null
+  in_story_time: morning
   notes: null
 - entry_id: e-0002
-  publish_after: 12h
-  text: Our little flat feels colder today. Money’s always tight, but love keeps us
-    warm. I’ve decided—I’ll sell my hair. Jim deserves something special.
-  in_story_time: Afternoon
-  notes: null
+  character: della
+  kind: follow
+  publish_after: 3m
+  text: null
+  target: null
+  target_character: jim
+  in_story_time: null
+  notes: 'follows: knows this character'
 - entry_id: e-0003
-  publish_after: 1d
-  text: Sold my hair for $20. It felt like losing a part of me, but Jim’s smile will
-    be worth it. Bought him a platinum chain for his watch. My heart’s lighter.
-  in_story_time: Evening
-  notes: null
+  character: jim
+  kind: follow
+  publish_after: 99m
+  text: null
+  target: null
+  target_character: della
+  in_story_time: null
+  notes: 'follows: knows this character'
 - entry_id: e-0004
-  publish_after: 36h
-  text: Home again, with curls now short and bouncing. I hope Jim won’t mind. His
-    gift is hidden, and I can’t wait to see his eyes light up.
-  in_story_time: Night
-  notes: null
+  character: jim
+  kind: reply
+  publish_after: 100m
+  text: '@{della}, love finds a way indeed. We''ll make this Christmas special together.'
+  target: e-0001
+  target_character: null
+  in_story_time: null
+  notes: Encouraging Della about Christmas.
 - entry_id: e-0005
-  publish_after: 2d
-  text: Jim walked in, eyes wide at my hair. I told him everything. His face softened,
-    and my heart swelled. Love’s worth any sacrifice.
-  in_story_time: Next morning
-  notes: null
+  character: della
+  kind: like
+  publish_after: 163m
+  text: null
+  target: e-0004
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
 - entry_id: e-0006
+  character: jim
+  kind: like
+  publish_after: 190m
+  text: null
+  target: e-0001
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
+- entry_id: e-0007
+  character: della
+  kind: post
+  publish_after: 12h
+  text: Sat on the couch and cried. Christmas is coming, and I feel helpless. Love
+    should find a way, right?
+  target: null
+  target_character: null
+  in_story_time: morning
+  notes: null
+- entry_id: e-0008
+  character: della
+  kind: post
+  publish_after: 1d
+  text: Life's changed since Jim's salary dropped to $20 a week. We manage, but oh,
+    how dreams shrink!
+  target: null
+  target_character: null
+  in_story_time: morning
+  notes: null
+- entry_id: e-0009
+  character: jim
+  kind: like
+  publish_after: 1612m
+  text: null
+  target: e-0008
+  target_character: null
+  in_story_time: null
+  notes: Acknowledging their shared struggle.
+- entry_id: e-0010
+  character: della
+  kind: post
+  publish_after: 36h
+  text: I've made a decision. It's bold, maybe foolish, but love demands courage.
+    More soon.
+  target: null
+  target_character: null
+  in_story_time: morning
+  notes: null
+- entry_id: e-0011
+  character: jim
+  kind: reply
+  publish_after: 2203m
+  text: '@{della}, whatever it is, I trust your heart. Courage is love''s companion.'
+  target: e-0010
+  target_character: null
+  in_story_time: null
+  notes: Supporting Della's decision.
+- entry_id: e-0012
+  character: della
+  kind: like
+  publish_after: 2437m
+  text: null
+  target: e-0011
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
+- entry_id: e-0013
+  character: della
+  kind: post
+  publish_after: 2d
+  text: Visited Madame Sofronie today. My hair is gone, but $20 in hand. A small sacrifice
+    for love.
+  target: null
+  target_character: null
+  in_story_time: afternoon
+  notes: null
+- entry_id: e-0014
+  character: della
+  kind: post
   publish_after: 60h
-  text: Jim gave me combs—beautiful, perfect. My heart ached with joy until he revealed
-    he sold his watch. We laughed, cried, and held each other. Love’s true gift.
-  in_story_time: Morning
+  text: Found the perfect platinum fob chain for @{jim}'s watch. Can't wait to see
+    his face!
+  target: null
+  target_character: null
+  in_story_time: afternoon
+  notes: null
+- entry_id: e-0015
+  character: jim
+  kind: like
+  publish_after: 3621m
+  text: null
+  target: e-0014
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
+- entry_id: e-0016
+  character: della
+  kind: post
+  publish_after: 3d
+  text: Back home, trying to curl my short hair. It feels strange, but love will make
+    it beautiful.
+  target: null
+  target_character: null
+  in_story_time: evening
+  notes: null
+- entry_id: e-0017
+  character: jim
+  kind: post
+  publish_after: 84h
+  text: Came home to find Della with short hair. Surprised doesn't cover it. What
+    a day!
+  target: null
+  target_character: null
+  in_story_time: evening
+  notes: null
+- entry_id: e-0018
+  character: della
+  kind: like
+  publish_after: 5275m
+  text: null
+  target: e-0017
+  target_character: null
+  in_story_time: null
+  notes: Acknowledging Jim's surprise.
+- entry_id: e-0019
+  character: della
+  kind: post
+  publish_after: 4d
+  text: Told @{jim} why I sold my hair. His eyes... I hope he understands the love
+    behind it.
+  target: null
+  target_character: null
+  in_story_time: evening
+  notes: null
+- entry_id: e-0020
+  character: jim
+  kind: like
+  publish_after: 5925m
+  text: null
+  target: e-0019
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
+- entry_id: e-0021
+  character: jim
+  kind: post
+  publish_after: 108h
+  text: Gave Della the combs she wanted. Her joy is worth every sacrifice.
+  target: null
+  target_character: null
+  in_story_time: evening
+  notes: null
+- entry_id: e-0022
+  character: della
+  kind: reply
+  publish_after: 6625m
+  text: '@{jim}, your gift is a treasure beyond words. Thank you, my love.'
+  target: e-0021
+  target_character: null
+  in_story_time: null
+  notes: Expressing gratitude for the combs.
+- entry_id: e-0023
+  character: jim
+  kind: like
+  publish_after: 6672m
+  text: null
+  target: e-0022
+  target_character: null
+  in_story_time: null
+  notes: 'liked: the post mentions this character'
+- entry_id: e-0024
+  character: jim
+  kind: post
+  publish_after: 5d
+  text: Revealed to Della that I sold my watch for her combs. Love's irony, but her
+    happiness is my treasure.
+  target: null
+  target_character: null
+  in_story_time: evening
+  notes: null
+- entry_id: e-0025
+  character: della
+  kind: post
+  publish_after: 132h
+  text: Realized our gifts were sacrifices. Love's true gift is the heart behind them.
+    We are rich in love.
+  target: null
+  target_character: null
+  in_story_time: evening
   notes: null

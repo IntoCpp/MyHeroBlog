@@ -17,7 +17,7 @@ PARTS_PER_TEST = 4000  # source characters per part; the sample source is about 
 
 def _small_parts(project_dir, chars=PARTS_PER_TEST):
     """Set a small batch_source_chars in the sample request, so the story takes several parts."""
-    request_path = project_dir / "generation-request.yaml"
+    request_path = project_dir / "project.yaml"
     text = request_path.read_text(encoding="utf-8")
     assert "  allow_research: false" in text
     text = text.replace(
@@ -278,7 +278,7 @@ def test_changed_model_is_refused_until_allowed(story_dir, make_runner):
     """
     _small_parts(story_dir)
     _run(story_dir, make_runner())
-    request_path = story_dir / "generation-request.yaml"
+    request_path = story_dir / "project.yaml"
     request_path.write_text(
         request_path.read_text(encoding="utf-8").replace(
             'blog_generation: "gpt-4o"', 'blog_generation: "model-c"'
@@ -372,7 +372,7 @@ def test_part_written_but_not_recorded_is_made_again_from_its_caches(
     chronicle = _chronicle(story_dir)
     ids = [entry.entry_id for entry in chronicle.entries]
     assert len(ids) == len(set(ids)) == 6
-    assert chronicle.generator["last_part"] == {"part": 2, "first_entry": "e-0004"}
+    assert chronicle.generator["last_part"] == {"part": 2, "offset_base": "36h"}
     assert chronicle.generator["notes"].count("part 2:") == 1
 
 
@@ -418,7 +418,7 @@ def test_redo_from_keeps_the_last_part_record_of_the_chronicle(story_dir, make_r
     """Checks that --redo-from 2 leaves the chronicle saying it ends with part 1.
 
     Expected: after the rewind (with the run of part 2 refused by a stage failure, so nothing is
-    appended), generator.last_part is part 1 from e-0001.
+    appended), generator.last_part is part 1, starting at 0s.
     If it fails: the next run would take the cut chronicle for a crash and refuse or repair it.
     """
     _small_parts(story_dir)
@@ -427,13 +427,13 @@ def test_redo_from_keeps_the_last_part_record_of_the_chronicle(story_dir, make_r
     with pytest.raises(GenerationError):
         _run(story_dir, make_runner(fail_on="chapter_analysis"), redo_from=2)
 
-    assert _chronicle(story_dir).generator["last_part"] == {"part": 1, "first_entry": "e-0001"}
+    assert _chronicle(story_dir).generator["last_part"] == {"part": 1, "offset_base": "0s"}
     assert len(_progress(story_dir).parts) == 1
 
 
 def _set_start_marker(story_dir, marker):
     """Add source.start_marker to the sample request, under source: after document_path."""
-    request_path = story_dir / "generation-request.yaml"
+    request_path = story_dir / "project.yaml"
     text = request_path.read_text(encoding="utf-8")
     anchor = 'document_path: "./TheGiftOfTheMagi.txt"'
     assert text.count(anchor) == 1

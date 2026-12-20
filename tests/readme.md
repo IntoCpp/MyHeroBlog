@@ -1,6 +1,6 @@
 # tests
 
-Automated tests for both utilities, run with pytest. No test calls a live service: Bluesky and OpenAI are always faked.
+Automated tests for both utilities, run with pytest. A normal run calls no live service: Bluesky and OpenAI are always faked, and the operator's `.env` is never read (the autouse fixture `isolated_environment` in `conftest.py` blocks it and sets fake credentials for the test accounts). The one exception is `live/` (below), which runs only on request.
 
 Run all tests from the project root:
 
@@ -9,6 +9,8 @@ uv run pytest
 ```
 
 Sub-folders (`common/`, `generator/`, `blogger/`, `publishing/`) hold the test modules for the matching package. They have no readme of their own, by the project documentation rule.
+
+**Live tests (`live/`, MC-34).** `live/test_live_bluesky.py` uses the two test accounts (`BLUESKY_HANDLE_FOR_TES_A` and `..._TES_B`, read from `.env`): A posts with a mention of B; B follows, likes, replies, quotes, reposts and unfollows; then every record the test made is deleted. It is marked `live` and `pyproject.toml` adds `-m 'not live'` to every run, so it runs only with `uv run pytest -m live`. Run it only after a change to the publishing or Blogger code, so Bluesky does not flag the accounts. It is skipped when the credentials are not set. Never point it at another account.
 
 Test data lives in `tests/fixtures/`, a copy of the sample inputs. The tests never read [test_data/](../test_data/readme.md). That folder holds the manual trial runs, and a run there cannot change a test result.
 
@@ -66,6 +68,16 @@ Required test coverage (T-6) mapped to modules:
 | argparse options, `--help`, `-v`, `--dry-run` exclusivity | `tests/blogger/test_blog_cli.py`, `tests/generator/test_cli.py` |
 | Secrets redacted | `tests/common/test_logging.py` |
 | Adapter error translation (fake atproto client) | `tests/publishing/test_bluesky.py` |
+| Story mode against the characters; revision-3 `project.yaml` refused with a hint; credentials of every character | `tests/blogger/test_multi_character_publishing.py`, `test_config.py`, `tests/common/test_account_config.py` |
+| Rendered text: SM prefix, MM mention links, links removed from the end, cut with "…" | `tests/blogger/test_multi_character_publishing.py` |
+| Which entries are published: removed character, posts only outside MM | `tests/blogger/test_multi_character_publishing.py` |
+| MM publishing: each kind on its character's account, reply root, quote, CID in the ledger; missing target is permanent | `tests/blogger/test_multi_character_publishing.py` |
+| `--delete-posts` in MM: story likes, reposts and follows removed, others kept | `tests/blogger/test_multi_character_publishing.py` |
+| Held-back entries | `tests/blogger/test_scheduler.py` |
+| Short log: one line when idle, header before the first real line | `tests/blogger/test_blog_cli.py` |
+| Reactions: knowledge rule, thread of 3, mention likes, missing follows, unfollow and follow again, timing window, repeatable, regeneration focus, follow before the first reaction | `tests/generator/test_interactions.py` |
+| MM generation: stage 4 only in MM, a part with reactions and follows, a character joining, a changed mode refused, regeneration by label | `tests/generator/test_multi_character_generation.py` |
+| Real Bluesky between the two test accounts (opt-in) | `tests/live/test_live_bluesky.py` |
 
 Not tested (to avoid trivial tests): plain getters or setters, and dataclass construction.
 

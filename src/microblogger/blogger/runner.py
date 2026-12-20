@@ -1,6 +1,6 @@
-"""The publish run and the dry run (design §6.2, §6.4, §6.5).
+"""The publish run, the delete run and the dry run (design §6.2, §6.4, §6.5, §16.5).
 
-Both loops take their clock and sleep function as parameters, so tests never wait.
+The loops take their clock and sleep function as parameters, so tests never wait.
 """
 
 import logging
@@ -8,13 +8,16 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
+from microblogger.blogger.accounts import Accounts
 from microblogger.blogger.ledger import LedgerFile
-from microblogger.blogger.scheduler import due_time, effective_origin, next_entry
+from microblogger.blogger.render import render
+from microblogger.blogger.scheduler import due_time, effective_origin, held_back, next_entry
+from microblogger.blogger.selection import describe, publishable
 from microblogger.common.clock import utc_now
 from microblogger.common.durations import format_duration
-from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
-from microblogger.common.models import Chronicle
-from microblogger.publishing.base import Publisher, PublishResult
+from microblogger.common.logging_setup import LOGGER_NAME, QUIET, log_verbose
+from microblogger.common.models import Chronicle, ChronicleEntry, ProjectConfig
+from microblogger.publishing.base import PostRef, PublishResult, ReplyTo
 from microblogger.publishing.dry_run import DryRunPublisher
 
 log = logging.getLogger(f"{LOGGER_NAME}.blogger")
@@ -28,18 +31,16 @@ EXIT_FAILED = 1
 
 
 def publish_with_retry(
-    publisher: Publisher,
-    text: str,
+    action: Callable[[], PublishResult],
     sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[PublishResult, int]:
-    """Publish one post. Transient failures are retried; permanent ones are not (BL-14, BL-15).
-
-    Returns the last result and the number of attempts made in this call.
+    """Run one publishing action. Transient failures are retried; permanent ones are not
+    (BL-14, BL-15). Returns the last result and the number of attempts made in this call.
     """
     attempts = 0
     while True:
         attempts += 1
-        result = publisher.publish(text)
+        result = action()
         if result.ok or result.permanent:
             return result, attempts
         log.error(
@@ -56,12 +57,93 @@ def publish_with_retry(
         sleep(delay)
 
 
+class EntryPublisher:
+    """Publishes one chronicle entry on its character's account (MC-25, MC-28)."""
+
+    def __init__(
+        self,
+        chronicle: Chronicle,
+        config: ProjectConfig,
+        accounts: Accounts,
+        ledger: LedgerFile,
+    ) -> None:
+        self.chronicle = chronicle
+        self.config = config
+        self.accounts = accounts
+        self.ledger = ledger
+        self._by_id = {entry.entry_id: entry for entry in chronicle.entries}
+
+    def action(self, entry: ChronicleEntry) -> Callable[[], PublishResult]:
+        """A function that publishes the entry once (called again on a transient failure)."""
+        publisher = self.accounts.publisher(entry.character)
+        kind = entry.kind
+        if kind in ("post", "reply", "quote"):
+            rendered = render(entry, self.chronicle, self.config, self.accounts.handles)
+            for note in rendered.notes:
+                log.warning("entry %s: %s", entry.entry_id, note)
+            reply_to: ReplyTo | None = None
+            quote: PostRef | None = None
+            if kind == "reply":
+                parent = self._ref(entry.target)
+                root = self._ref(self._root_of(entry).entry_id)
+                if parent is None or root is None:
+                    return self._missing_target(entry)
+                reply_to = ReplyTo(root=root, parent=parent)
+            if kind == "quote":
+                quote = self._ref(entry.target)
+                if quote is None:
+                    return self._missing_target(entry)
+            return lambda: publisher.publish(
+                rendered.text, reply_to=reply_to, quote=quote, mentions=rendered.mentions
+            )
+        if kind in ("like", "repost"):
+            target = self._ref(entry.target)
+            if target is None:
+                return self._missing_target(entry)
+            if kind == "like":
+                return lambda: publisher.like(target)
+            return lambda: publisher.repost(target)
+        handle = self.accounts.handles.get(entry.target_character or "")
+        if handle is None:
+            return lambda: PublishResult(
+                ok=False,
+                error_code="config",
+                error_message=f"no handle for character '{entry.target_character}'",
+                permanent=True,
+            )
+        if kind == "follow":
+            return lambda: publisher.follow(handle)
+        return lambda: publisher.unfollow(handle)
+
+    def _ref(self, entry_id: str | None) -> PostRef | None:
+        if entry_id is None:
+            return None
+        recorded = self.ledger.get(entry_id)
+        if recorded.platform_post_id is None or recorded.platform_post_cid is None:
+            return None
+        return PostRef(uri=recorded.platform_post_id, cid=recorded.platform_post_cid)
+
+    def _root_of(self, entry: ChronicleEntry) -> ChronicleEntry:
+        """The first post of a reply thread: follow the reply targets back."""
+        current = self._by_id[entry.target] if entry.target else entry
+        while current.kind == "reply" and current.target in self._by_id:
+            current = self._by_id[current.target]
+        return current
+
+    @staticmethod
+    def _missing_target(entry: ChronicleEntry) -> Callable[[], PublishResult]:
+        message = f"the target {entry.target} has no published post in the ledger"
+        return lambda: PublishResult(
+            ok=False, error_code="target", error_message=message, permanent=True
+        )
+
+
 def run_publish(
     chronicle: Chronicle,
     ledger: LedgerFile,
     origin: datetime,
-    platform: str,
-    publisher: Publisher,
+    config: ProjectConfig,
+    accounts: Accounts,
     now: Callable[[], datetime] = utc_now,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
@@ -70,10 +152,18 @@ def run_publish(
     Returns EXIT_OK when nothing is due or everything is published, and EXIT_FAILED when an
     entry fails (BL-17, ERR-4). The ledger is saved after each entry outcome.
     """
+    entries = publishable(chronicle, config)
+    waiting = held_back(entries, ledger)
+    if waiting:
+        log_verbose(
+            f"{len(waiting)} entries were added before the last published entry; they are held "
+            "back until the story is reset (--delete-posts --yes, then --reset-ledger --yes)"
+        )
+    publisher = EntryPublisher(chronicle, config, accounts, ledger)
     while True:
-        entry = next_entry(chronicle, ledger)
+        entry = next_entry(entries, ledger)
         if entry is None:
-            log.info("all entries are published")
+            log.info("all entries are published", extra=QUIET)
             return EXIT_OK
 
         previous = ledger.get(entry.entry_id)
@@ -92,22 +182,32 @@ def run_publish(
         current = now()
         if due > current:
             log.info(
-                "entry %s is due at %s; nothing is due yet", entry.entry_id, due.isoformat()
+                "entry %s is due at %s; nothing is due yet",
+                entry.entry_id,
+                due.isoformat(),
+                extra=QUIET,
             )
             return EXIT_OK
         log_verbose(f"entry {entry.entry_id}: due {due.isoformat()}, now {current.isoformat()}")
 
-        result, attempts = publish_with_retry(publisher, entry.text, sleep)
+        result, attempts = publish_with_retry(publisher.action(entry), sleep)
         if result.ok:
             published_at = now()
             ledger.mark_published(
-                entry.entry_id, platform, result.post_id, published_at, attempts
+                entry.entry_id,
+                config.platform,
+                result.post_id,
+                published_at,
+                attempts,
+                cid=result.cid,
+                character=entry.character,
             )
             ledger.add_time_adjustment(published_at - due)
             ledger.save()
             log.info(
-                "published %s at %s; time adjustment is now %s",
+                "published %s (%s) at %s; time adjustment is now %s",
                 entry.entry_id,
+                describe(entry),
                 published_at.isoformat(),
                 format_duration(ledger.time_adjustment),
             )
@@ -133,84 +233,170 @@ def run_publish(
         return EXIT_FAILED
 
 
+def _did_in_uri(uri: str) -> str:
+    """The account id of an AT URI: at://<did>/<collection>/<rkey>."""
+    return uri.removeprefix("at://").split("/")[0]
+
+
+class _DeleteStopped(Exception):
+    """A deletion failed; the run stops (the message is already logged)."""
+
+
 def run_delete(
     ledger: LedgerFile,
-    publisher: Publisher,
+    accounts: Accounts,
+    config: ProjectConfig,
     now: Callable[[], datetime] = utc_now,
 ) -> int:
-    """Delete every post of the account, so the story can start again on a clean account.
+    """Delete every post of every character account, and in MM mode the likes, reposts and
+    follows that point to the story's characters (MC-30), so the story can start again.
 
-    The account's own list of posts decides what is deleted, not the ledger: a post the operator
-    removed by hand does not stop the run, and a post the ledger does not know is deleted too.
-    When a deleted post belongs to a ledger entry, the entry is marked at once and saved, so a
-    stopped run can continue later. When the account is empty, the entries whose post was
-    already gone are marked as well, so --reset-ledger is allowed.
+    The accounts' own lists decide what is deleted, not the ledger: a post the operator removed
+    by hand does not stop the run, and a post the ledger does not know is deleted too. When a
+    deleted record belongs to a ledger entry, the entry is marked at once and saved, so a stopped
+    run can continue later. When every account is clean, the entries whose record was already
+    gone are marked as well, so --reset-ledger is allowed.
 
     The service counts a deletion as a third of a post toward its rate limit. On a rate-limit
     error the run stops and the operator is asked to run it again the next day (EXIT_FAILED).
     Other errors also stop it.
     """
-    listed = publisher.list_post_ids()
-    if not listed.ok:
-        log.error(
-            "could not list the posts of the account (%s: %s); nothing was deleted.",
-            listed.error_code,
-            listed.error_message,
-        )
-        return EXIT_FAILED
-    log.info("the account has %d post(s); all of them are deleted", len(listed.post_ids))
-
-    entry_of_post = {ledger.get(e).platform_post_id: e for e in ledger.undeleted_post_ids()}
+    entry_of_record = {ledger.get(e).platform_post_id: e for e in ledger.undeleted_post_ids()}
     deleted = 0
-    for post_id in listed.post_ids:
-        entry_id = entry_of_post.get(post_id)
-        result = publisher.delete_post(post_id)
-        if result.ok:
-            deleted += 1
-            if entry_id is None:
-                log.info("deleted a post that is not in the ledger (%s)", post_id)
-            else:
-                ledger.mark_deleted(entry_id, now())
-                ledger.save()
-                log.info("deleted the post of %s (%s)", entry_id, post_id)
-            continue
-
-        if result.error_code == "rate_limited":
-            log.error(
-                "the service rate limit was reached after %d deletions in this run. The "
-                "deletions so far are recorded. Run mb-blog --delete-posts --yes again "
-                "tomorrow to continue.",
-                deleted,
+    try:
+        story_dids = _story_dids(accounts, config)
+        for publisher, character_ids in accounts.groups():
+            names = ", ".join(character_ids)
+            listed = publisher.list_post_ids()
+            if not listed.ok:
+                log.error(
+                    "could not list the posts of the account of %s (%s: %s); the run stops here.",
+                    names,
+                    listed.error_code,
+                    listed.error_message,
+                )
+                return EXIT_FAILED
+            log.info(
+                "the account of %s has %d post(s); all of them are deleted",
+                names,
+                len(listed.post_ids),
             )
-        else:
-            log.error(
-                "could not delete the post %s (%s: %s); the run stops here. Deletions so far "
-                "are recorded.",
-                post_id,
-                result.error_code,
-                result.error_message,
-            )
+            for post_id in listed.post_ids:
+                deleted += _delete_one(
+                    ledger, entry_of_record, post_id, publisher.delete_post, now, deleted
+                )
+            if config.story_mode != "MM":
+                continue
+            own = {did for cid, did in story_dids.items() if cid in character_ids}
+            for kind in ("like", "repost", "follow"):
+                records = publisher.list_records(kind)
+                if not records.ok:
+                    log.error(
+                        "could not list the %ss of the account of %s (%s: %s); the run stops "
+                        "here.",
+                        kind,
+                        names,
+                        records.error_code,
+                        records.error_message,
+                    )
+                    return EXIT_FAILED
+                for record in records.records:
+                    subject = record.subject if kind == "follow" else _did_in_uri(record.subject)
+                    if subject not in story_dids.values() or subject in own:
+                        continue  # never touch a like or a follow of another account
+                    deleted += _delete_one(
+                        ledger, entry_of_record, record.uri, publisher.delete_record, now, deleted
+                    )
+    except _DeleteStopped:
         return EXIT_FAILED
 
     gone = ledger.undeleted_post_ids()
     for entry_id in gone:
         ledger.mark_deleted(entry_id, now())
         log.info(
-            "the post of %s (%s) was no longer on the account; marked as deleted",
+            "the record of %s (%s) was no longer on the account; marked as deleted",
             entry_id,
             ledger.get(entry_id).platform_post_id,
         )
     if gone:
         ledger.save()
-    log.info("all posts of the account are deleted (%d in this run)", deleted)
+    log.info("all posts of the story's accounts are deleted (%d deletions in this run)", deleted)
     return EXIT_OK
 
 
-def run_dry(chronicle: Chronicle, publisher: DryRunPublisher) -> int:
-    """List every entry in order without waiting, publishing, or writing anything (BL-31)."""
-    for entry in chronicle.entries:
-        publisher.preview(entry.entry_id, entry.text)
-    log.info(
-        "dry run: %d entries listed; nothing was published or written", len(chronicle.entries)
-    )
+def _story_dids(accounts: Accounts, config: ProjectConfig) -> dict[str, str]:
+    """character id -> account id (DID) of every listed character, in MM mode only."""
+    if config.story_mode != "MM":
+        return {}
+    dids: dict[str, str] = {}
+    for character_id, handle in accounts.handles.items():
+        found = accounts.publisher(character_id).resolve_handle(handle)
+        if not found.ok or not found.value:
+            log.error(
+                "could not find the account of %s (%s: %s); nothing more is deleted.",
+                character_id,
+                found.error_code,
+                found.error_message,
+            )
+            raise _DeleteStopped
+        dids[character_id] = found.value
+    return dids
+
+
+def _delete_one(
+    ledger: LedgerFile,
+    entry_of_record: dict[str | None, str],
+    uri: str,
+    delete: Callable[[str], PublishResult],
+    now: Callable[[], datetime],
+    deleted_so_far: int,
+) -> int:
+    """Delete one record and record it in the ledger. Returns 1; raises _DeleteStopped."""
+    entry_id = entry_of_record.get(uri)
+    result = delete(uri)
+    if result.ok:
+        if entry_id is None:
+            log.info("deleted a record that is not in the ledger (%s)", uri)
+        else:
+            ledger.mark_deleted(entry_id, now())
+            ledger.save()
+            log.info("deleted the record of %s (%s)", entry_id, uri)
+        return 1
+    if result.error_code == "rate_limited":
+        log.error(
+            "the service rate limit was reached after %d deletions in this run. The "
+            "deletions so far are recorded. Run mb-blog --delete-posts --yes again "
+            "tomorrow to continue.",
+            deleted_so_far,
+        )
+    else:
+        log.error(
+            "could not delete %s (%s: %s); the run stops here. Deletions so far are recorded.",
+            uri,
+            result.error_code,
+            result.error_message,
+        )
+    raise _DeleteStopped
+
+
+def dry_run_line(
+    entry: ChronicleEntry, chronicle: Chronicle, config: ProjectConfig, handles: dict[str, str]
+) -> str:
+    """What a dry run shows for one entry: character, kind, target and rendered text (MC-31)."""
+    if entry.kind in ("post", "reply", "quote"):
+        return f"{describe(entry)}: {render(entry, chronicle, config, handles).text}"
+    return describe(entry)
+
+
+def run_dry(
+    chronicle: Chronicle,
+    config: ProjectConfig,
+    handles: dict[str, str],
+    publisher: DryRunPublisher,
+) -> int:
+    """List every publishable entry in order without waiting, publishing, or writing (BL-31)."""
+    entries = publishable(chronicle, config)
+    for entry in entries:
+        publisher.preview(entry.entry_id, dry_run_line(entry, chronicle, config, handles))
+    log.info("dry run: %d entries listed; nothing was published or written", len(entries))
     return EXIT_OK

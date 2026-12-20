@@ -2,12 +2,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from conftest import project_data
 from pydantic import ValidationError
 
 from microblogger.common.models import (
     CacheFile,
     Chronicle,
-    GenerationRequest,
     Ledger,
     ProjectConfig,
 )
@@ -16,26 +16,27 @@ SAMPLE_FILES = Path(__file__).resolve().parents[1] / "fixtures" / "the_gift_of_t
 
 
 def valid_request() -> dict:
-    return {
-        "schema_version": 1,
-        "story": {"id": "gift-of-the-magi-della", "title": "The Gift of the Magi"},
-        "source": {"document_path": "./TheGiftOfTheMagi.txt"},
-        "character": {"name": "Della", "identity": "Young wife", "perspective": "first_person"},
-        "schedule": {"timezone": "UTC", "frequency": "12h", "allowed_hours": [8, 12, 18]},
-        "content": {"language": "en", "max_post_length": 300},
-        "generation": {"allow_research": False},
-    }
+    """The generation part of project.yaml, as a complete project (revision 4 merged the files)."""
+    return project_data(
+        "SS",
+        schedule={"timezone": "UTC", "frequency": "12h", "allowed_hours": [8, 12, 18]},
+        content={"language": "en", "max_post_length": 300},
+        generation={"allow_research": False},
+    )
 
 
 def valid_chronicle(**overrides) -> dict:
     data = {
-        "schema_version": 1,
-        "story": {"id": "s", "title": "T", "character_name": "Della"},
+        "schema_version": 2,
+        "story": {"id": "s", "title": "T"},
+        "story_mode": "MM",
+        "characters": [{"id": "della", "name": "Della"}, {"id": "jim", "name": "Jim"}],
         "generated_at": "2026-12-02T18:00:00Z",
         "content": {"language": "en", "max_post_length": 300},
         "entries": [
-            {"entry_id": "e-0001", "publish_after": "0s", "text": "First."},
-            {"entry_id": "e-0002", "publish_after": "12h", "text": "Second."},
+            {"entry_id": "e-0001", "character": "della", "publish_after": "0s", "text": "First."},
+            {"entry_id": "e-0002", "character": "della", "publish_after": "12h",
+             "text": "Second."},
         ],
     }
     data.update(overrides)
@@ -43,14 +44,7 @@ def valid_chronicle(**overrides) -> dict:
 
 
 def valid_project(**overrides) -> dict:
-    data = {
-        "schema_version": 1,
-        "platform": "bluesky",
-        "account": {"handle_env": "BLUESKY_HANDLE", "app_password_env": "BLUESKY_APP_PASSWORD"},
-        "publishing": {"origin": "2026-12-10T08:00:00Z", "dry_run": False},
-    }
-    data.update(overrides)
-    return data
+    return project_data("SS", **overrides)
 
 
 # --- sample project -------------------------------------------------------------------
@@ -65,7 +59,6 @@ def test_sample_project_files_validate():
     """
     from microblogger.common.files import load_yaml
 
-    load_yaml(SAMPLE_FILES / "generation-request.yaml", GenerationRequest)
     load_yaml(SAMPLE_FILES / "chronicle.yaml", Chronicle)
     load_yaml(SAMPLE_FILES / "project.yaml", ProjectConfig)
     load_yaml(SAMPLE_FILES / "publication-ledger.yaml", Ledger)
@@ -78,9 +71,9 @@ def test_request_accepts_a_complete_request():
     """Checks that a complete generation request is accepted and its defaults are applied.
 
     Expected: the 12h frequency is read as a timedelta, and the stage model defaults to gpt-4o.
-    If it fails: GenerationRequest rejects a valid request, or duration parsing changed.
+    If it fails: ProjectConfig rejects a valid request, or duration parsing changed.
     """
-    request = GenerationRequest.model_validate(valid_request())
+    request = ProjectConfig.model_validate(valid_request())
     assert request.schedule.frequency == timedelta(hours=12)
     assert request.generation.models.chapter_analysis == "gpt-4o"
 
@@ -96,7 +89,7 @@ def test_request_rejects_unsupported_source_formats(path):
     data = valid_request()
     data["source"]["document_path"] = path
     with pytest.raises(ValidationError):
-        GenerationRequest.model_validate(data)
+        ProjectConfig.model_validate(data)
 
 
 def test_request_accepts_epub_and_upper_case_extension():
@@ -107,7 +100,7 @@ def test_request_accepts_epub_and_upper_case_extension():
     """
     data = valid_request()
     data["source"]["document_path"] = "./book.EPUB"
-    GenerationRequest.model_validate(data)
+    ProjectConfig.model_validate(data)
 
 
 def test_request_needs_a_frequency_or_a_daily_cap():
@@ -120,7 +113,7 @@ def test_request_needs_a_frequency_or_a_daily_cap():
     data = valid_request()
     data["schedule"] = {"timezone": "UTC"}
     with pytest.raises(ValidationError, match="frequency or max_posts_per_calendar_day"):
-        GenerationRequest.model_validate(data)
+        ProjectConfig.model_validate(data)
 
 
 def test_request_story_id_must_be_url_safe():
@@ -132,7 +125,7 @@ def test_request_story_id_must_be_url_safe():
     data = valid_request()
     data["story"]["id"] = "my story!"
     with pytest.raises(ValidationError, match="URL-safe"):
-        GenerationRequest.model_validate(data)
+        ProjectConfig.model_validate(data)
 
 
 def test_request_rejects_empty_stage_model():
@@ -144,7 +137,7 @@ def test_request_rejects_empty_stage_model():
     data = valid_request()
     data["generation"]["models"] = {"story_planning": ""}
     with pytest.raises(ValidationError):
-        GenerationRequest.model_validate(data)
+        ProjectConfig.model_validate(data)
 
 
 def test_request_rejects_hours_outside_a_day():
@@ -156,7 +149,7 @@ def test_request_rejects_hours_outside_a_day():
     data = valid_request()
     data["schedule"]["allowed_hours"] = [25]
     with pytest.raises(ValidationError, match="between 0 and 23"):
-        GenerationRequest.model_validate(data)
+        ProjectConfig.model_validate(data)
 
 
 def test_request_defaults_to_three_stages_on_gpt_4o_and_no_research():
@@ -169,7 +162,7 @@ def test_request_defaults_to_three_stages_on_gpt_4o_and_no_research():
     """
     data = valid_request()
     del data["generation"]
-    request = GenerationRequest.model_validate(data)
+    request = ProjectConfig.model_validate(data)
     assert request.generation.models.blog_generation == "gpt-4o"
     assert request.generation.allow_research is False
 
@@ -203,8 +196,8 @@ def test_chronicle_rejects_duplicate_entry_ids():
     If it fails: Chronicle._check_unique_ids() is missing or broken.
     """
     entries = [
-        {"entry_id": "e-1", "publish_after": "0s", "text": "a"},
-        {"entry_id": "e-1", "publish_after": "1h", "text": "b"},
+        {"entry_id": "e-1", "character": "della", "publish_after": "0s", "text": "a"},
+        {"entry_id": "e-1", "character": "della", "publish_after": "1h", "text": "b"},
     ]
     with pytest.raises(ValidationError, match="duplicate entry_id 'e-1'"):
         Chronicle.model_validate(valid_chronicle(entries=entries))
@@ -216,7 +209,7 @@ def test_chronicle_first_offset_must_be_zero():
     Expected: a ValidationError saying the first entry must have publish_after 0s.
     If it fails: Chronicle._check_offsets() no longer checks the first entry.
     """
-    entries = [{"entry_id": "e-1", "publish_after": "1h", "text": "a"}]
+    entries = [{"entry_id": "e-1", "character": "della", "publish_after": "1h", "text": "a"}]
     with pytest.raises(ValidationError, match="must have publish_after 0s"):
         Chronicle.model_validate(valid_chronicle(entries=entries))
 
@@ -228,9 +221,9 @@ def test_chronicle_offsets_must_not_decrease():
     If it fails: Chronicle._check_offsets() does not compare neighbouring entries.
     """
     entries = [
-        {"entry_id": "e-1", "publish_after": "0s", "text": "a"},
-        {"entry_id": "e-2", "publish_after": "12h", "text": "b"},
-        {"entry_id": "e-3", "publish_after": "6h", "text": "c"},
+        {"entry_id": "e-1", "character": "della", "publish_after": "0s", "text": "a"},
+        {"entry_id": "e-2", "character": "della", "publish_after": "12h", "text": "b"},
+        {"entry_id": "e-3", "character": "della", "publish_after": "6h", "text": "c"},
     ]
     with pytest.raises(ValidationError, match="'e-3'"):
         Chronicle.model_validate(valid_chronicle(entries=entries))
@@ -243,7 +236,7 @@ def test_chronicle_text_over_the_limit_names_the_entry():
     Expected: a ValidationError mentioning 'e-9' and "limit is 300".
     If it fails: Chronicle._check_lengths() is not applied, or the limit is read from the wrong place.
     """
-    entries = [{"entry_id": "e-9", "publish_after": "0s", "text": "x" * 301}]
+    entries = [{"entry_id": "e-9", "character": "della", "publish_after": "0s", "text": "x" * 301}]
     with pytest.raises(ValidationError, match="'e-9'.*limit is 300"):
         Chronicle.model_validate(valid_chronicle(entries=entries))
 
@@ -254,7 +247,7 @@ def test_chronicle_without_a_limit_skips_the_length_check():
     Expected: a 500-character post is accepted.
     If it fails: the length check runs on a missing limit, or treats None as zero.
     """
-    entries = [{"entry_id": "e-1", "publish_after": "0s", "text": "x" * 500}]
+    entries = [{"entry_id": "e-1", "character": "della", "publish_after": "0s", "text": "x" * 500}]
     Chronicle.model_validate(valid_chronicle(content={"language": "en"}, entries=entries))
 
 
@@ -262,9 +255,9 @@ def test_chronicle_rejects_empty_text():
     """Checks that an entry with empty text is refused (there is nothing to post).
 
     Expected: a ValidationError.
-    If it fails: ChronicleEntry.text lost its min_length=1 rule.
+    If it fails: ChronicleEntry._fields_match_kind() no longer requires a text for a post.
     """
-    entries = [{"entry_id": "e-1", "publish_after": "0s", "text": ""}]
+    entries = [{"entry_id": "e-1", "character": "della", "publish_after": "0s", "text": ""}]
     with pytest.raises(ValidationError):
         Chronicle.model_validate(valid_chronicle(entries=entries))
 
@@ -277,10 +270,10 @@ def test_project_accepts_bluesky():
     dry_run off.
 
     Expected: service_url is https://bsky.social and dry_run is False.
-    If it fails: a default in AccountConfig or PublishingConfig changed.
+    If it fails: a default in CharacterConfig or PublishingConfig changed.
     """
     config = ProjectConfig.model_validate(valid_project())
-    assert config.account.service_url == "https://bsky.social"
+    assert config.characters[0].service_url == "https://bsky.social"
     assert config.publishing.dry_run is False
 
 
@@ -386,3 +379,85 @@ def test_cache_records_parameters():
         }
     )
     assert cache.parameters == {"temperature": 0.7}
+
+
+# --- chronicle entries of revision 4 (MC-20) ---------------------------------------------
+
+
+def _entry(entry_id, character, offset, kind="post", **fields):
+    data = {"entry_id": entry_id, "character": character, "publish_after": offset, "kind": kind}
+    data.update(fields)
+    return data
+
+
+def test_chronicle_accepts_every_reaction_kind():
+    """Checks MC-20: a reply, quote, like and repost name an earlier entry of another character;
+    a follow and an unfollow name a character.
+
+    Expected: no error.
+    If it fails: a kind rule in ChronicleEntry or _check_targets() is too strict.
+    """
+    entries = [
+        _entry("e-1", "della", "0s", text="Hello"),
+        _entry("e-2", "jim", "1h", "follow", target_character="della"),
+        _entry("e-3", "jim", "2h", "like", target="e-1"),
+        _entry("e-4", "jim", "2h", "reply", target="e-1", text="Hi"),
+        _entry("e-5", "della", "3h", "reply", target="e-4", text="Hi again"),
+        _entry("e-6", "jim", "4h", "repost", target="e-1"),
+        _entry("e-7", "jim", "5h", "quote", target="e-5", text="Look"),
+        _entry("e-8", "jim", "6h", "unfollow", target_character="della"),
+    ]
+    Chronicle.model_validate(valid_chronicle(entries=entries))
+
+
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        (_entry("e-2", "jim", "1h", "like", target="e-9"), "not an earlier entry"),
+        (_entry("e-2", "della", "1h", "like", target="e-1"), "same character"),
+        (_entry("e-2", "jim", "1h", "like"), "needs a target"),
+        (_entry("e-2", "jim", "1h", "like", target="e-1", text="x"), "has no text"),
+        (_entry("e-2", "jim", "1h", "reply", target="e-1"), "needs a text"),
+        (_entry("e-2", "jim", "1h", "follow"), "needs a target_character"),
+        (_entry("e-2", "jim", "1h", "follow", target_character="jim"), "its own character"),
+        (_entry("e-2", "joe", "1h", text="x"), "not in the chronicle's characters"),
+    ],
+)
+def test_chronicle_refuses_reactions_that_break_the_rules(bad, message):
+    """Checks the rules of MC-20 on reactions: the target is earlier, by another character; a
+    kind has the fields it needs and no others; the character is listed.
+
+    Expected: a ValidationError with the given message.
+    If it fails: the matching check in ChronicleEntry, _check_targets() or _check_characters()
+    (common/models.py) was loosened, and the Blogger could meet an entry it cannot publish.
+    """
+    entries = [_entry("e-1", "della", "0s", text="Hello"), bad]
+    with pytest.raises(ValidationError, match=message):
+        Chronicle.model_validate(valid_chronicle(entries=entries))
+
+
+def test_a_like_cannot_be_the_target_of_a_reply():
+    """Checks that only posts, replies and quotes can be targets (a like has no post to answer).
+
+    Expected: a ValidationError saying only posts, replies and quotes can be targets.
+    If it fails: _check_targets() no longer checks the kind of the target.
+    """
+    entries = [
+        _entry("e-1", "della", "0s", text="Hello"),
+        _entry("e-2", "jim", "1h", "like", target="e-1"),
+        _entry("e-3", "della", "2h", "reply", target="e-2", text="?"),
+    ]
+    with pytest.raises(ValidationError, match="only posts, replies and quotes"):
+        Chronicle.model_validate(valid_chronicle(entries=entries))
+
+
+def test_link_buffer_must_leave_room():
+    """Checks that content.link_buffer is smaller than max_post_length (MC-11).
+
+    Expected: a ValidationError for a buffer of 300 with a limit of 300.
+    If it fails: ContentInfo._buffer_leaves_room() was removed; the generator would be asked
+    for posts of 0 characters.
+    """
+    with pytest.raises(ValidationError, match="link_buffer"):
+        ProjectConfig.model_validate(project_data(content={"max_post_length": 300,
+                                                           "link_buffer": 300}))

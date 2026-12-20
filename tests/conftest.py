@@ -4,6 +4,8 @@
 - epub_source: a small EPUB built in the test (no copyrighted text, fast to create).
 - fake_runner / canned_payloads: a stage runner that makes no AI call (Phase 2 tests).
 - detach_logging: removes the handlers that setup_logging adds, after each test.
+- isolated_environment: the operator's .env is never loaded, and the test accounts have fake
+  credentials, so no test depends on the real environment or on the order the tests run in.
 """
 
 import logging
@@ -12,17 +14,26 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from ebooklib import epub
 from pydantic import BaseModel
 
 from microblogger.common.errors import GenerationError
 from microblogger.common.logging_setup import LOGGER_NAME
 from microblogger.generator.agent_runner import StageResult
-from microblogger.publishing.base import HealthResult, PostListResult, PublishResult
+from microblogger.publishing.base import (
+    AccountRecord,
+    HealthResult,
+    LookupResult,
+    PostListResult,
+    PublishResult,
+    RecordListResult,
+)
 from microblogger.generator.stages import (
     BlogGeneration,
     ChapterAnalysis,
     ChapterSummary,
+    InteractionPlan,
     PlannedPost,
     StageSpec,
     StoryPlan,
@@ -30,6 +41,52 @@ from microblogger.generator.stages import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_PROJECT = REPO_ROOT / "tests" / "fixtures" / "the_gift_of_the_magi"
+
+
+def character_data(cid: str, name: str | None = None, account: str | None = None, **extra) -> dict:
+    """One character of project.yaml. account names the variables: MB_<ACCOUNT>_HANDLE..."""
+    account = (account or cid).upper()
+    return {
+        "id": cid,
+        "name": name or cid.capitalize(),
+        "identity": f"{cid} of the test story",
+        "handle_env": f"MB_{account}_HANDLE",
+        "app_password_env": f"MB_{account}_PASSWORD",
+        **extra,
+    }
+
+
+def project_data(mode: str = "SS", characters: list[dict] | None = None, **extra) -> dict:
+    """A valid project.yaml as a dict. SS: della; SM: della and jim on one account; MM: della and
+    jim on their own accounts. extra replaces top-level keys."""
+    if characters is None:
+        if mode == "SS":
+            characters = [character_data("della")]
+        elif mode == "SM":
+            characters = [character_data("della", account="shared"),
+                          character_data("jim", account="shared")]
+        else:
+            characters = [character_data("della"), character_data("jim")]
+    data = {
+        "schema_version": 2,
+        "story_mode": mode,
+        "story": {"id": "gift-of-the-magi-della", "title": "The Gift of the Magi"},
+        "source": {"document_path": "./TheGiftOfTheMagi.txt"},
+        "characters": characters,
+        "schedule": {"frequency": "12h"},
+        "content": {"max_post_length": 300, "link_buffer": 50},
+        "platform": "bluesky",
+        "publishing": {"origin": "2026-12-10T08:00:00Z", "dry_run": False},
+    }
+    data.update(extra)
+    return data
+
+
+def write_project(folder: Path, data: dict) -> Path:
+    """Write project.yaml in folder and return its path."""
+    path = Path(folder) / "project.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
 
 
 @pytest.fixture
@@ -94,6 +151,24 @@ def epub_source(tmp_path: Path) -> Path:
     return path
 
 
+FAKE_CREDENTIALS = {
+    "BLUESKY_HANDLE_FOR_TES_A": "della.test",
+    "BLUESKY_APP_PASSWORD_FOR_TES_A": "fake-password-a",
+    "BLUESKY_HANDLE_FOR_TES_B": "jim.test",
+    "BLUESKY_APP_PASSWORD_FOR_TES_B": "fake-password-b",
+}
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch):
+    """No test reads the operator's .env (it holds real keys), and the two test accounts of the
+    sample projects have fake credentials. A test that needs them missing deletes them."""
+    for module in ("microblogger.blogger.cli", "microblogger.generator.cli"):
+        monkeypatch.setattr(f"{module}.load_dotenv_file", lambda *a, **k: False)
+    for name, value in FAKE_CREDENTIALS.items():
+        monkeypatch.setenv(name, value)
+
+
 @pytest.fixture(autouse=True)
 def detach_logging():
     """setup_logging attaches handlers and turns off propagation; undo both after each test."""
@@ -148,6 +223,8 @@ def build_canned_payloads() -> dict[str, BaseModel]:
             ],
             generator_notes="Canned entries for tests.",
         ),
+        # Stage 4 runs only in MM mode; the SS sample never reads it.
+        "interactions": InteractionPlan(interactions=[], notes="Canned: no reactions."),
     }
 
 
@@ -200,11 +277,14 @@ def make_runner():
 
 
 class FakePublisher:
-    """Stands in for a platform. Returns scripted results in order, then successes.
+    """Stands in for one account. Returns scripted results in order, then successes.
 
-    Each call to publish() records the text, so tests can check order and count.
-    account_posts is the account's list of posts: a successful publish adds to it, a successful
-    deletion removes from it, and list_post_ids() returns it (or list_result, when given).
+    Each call to publish() records the text, so tests can check order and count; calls records
+    every action as (method, argument). account_posts is the account's list of posts: a
+    successful publish adds to it, a successful deletion removes from it, and list_post_ids()
+    returns it (or list_result, when given). records holds the likes, reposts and follows of the
+    account (AccountRecord, by kind). A handle resolves to "did:fake:<handle>"; did is this
+    account's own id.
     """
 
     def __init__(
@@ -214,6 +294,7 @@ class FakePublisher:
         delete_results: list[PublishResult] | None = None,
         account_posts: list[str] | None = None,
         list_result: PostListResult | None = None,
+        handle: str = "account.test",
     ) -> None:
         self.results = list(results or [])
         self.delete_results = list(delete_results or [])
@@ -221,17 +302,53 @@ class FakePublisher:
         self.list_result = list_result
         self.published: list[str] = []
         self.deleted: list[str] = []
+        self.calls: list[tuple] = []
+        self.records: dict[str, list[AccountRecord]] = {"like": [], "repost": [], "follow": []}
+        self.handle = handle
+        self.did = f"did:fake:{handle}"
         self.health = health or HealthResult(ok=True, details=["fake publisher"])
 
-    def publish(self, text: str) -> PublishResult:
+    def _next(self, default: PublishResult) -> PublishResult:
+        return self.results.pop(0) if self.results else default
+
+    def publish(self, text, reply_to=None, quote=None, mentions=()) -> PublishResult:
         self.published.append(text)
-        result = (
-            self.results.pop(0)
-            if self.results
-            else PublishResult(ok=True, post_id=f"post-{len(self.published)}")
+        self.calls.append(("publish", text, reply_to, quote, tuple(mentions)))
+        number = len(self.published)
+        result = self._next(
+            PublishResult(ok=True, post_id=f"at://{self.did}/app.bsky.feed.post/{number}",
+                          cid=f"cid-{self.handle}-{number}")
         )
         if result.ok and result.post_id:
             self.account_posts.append(result.post_id)
+        return result
+
+    def _record(self, kind: str, subject: str) -> PublishResult:
+        number = sum(len(v) for v in self.records.values()) + 1
+        uri = f"at://{self.did}/app.bsky.{kind}/{number}"
+        result = self._next(PublishResult(ok=True, post_id=uri))
+        if result.ok:
+            self.records[kind].append(AccountRecord(uri=result.post_id or uri, subject=subject))
+        return result
+
+    def like(self, target) -> PublishResult:
+        self.calls.append(("like", target))
+        return self._record("like", target.uri)
+
+    def repost(self, target) -> PublishResult:
+        self.calls.append(("repost", target))
+        return self._record("repost", target.uri)
+
+    def follow(self, handle) -> PublishResult:
+        self.calls.append(("follow", handle))
+        return self._record("follow", f"did:fake:{handle}")
+
+    def unfollow(self, handle) -> PublishResult:
+        self.calls.append(("unfollow", handle))
+        result = self._next(PublishResult(ok=True))
+        if result.ok:
+            did = f"did:fake:{handle}"
+            self.records["follow"] = [r for r in self.records["follow"] if r.subject != did]
         return result
 
     def delete_post(self, post_id: str) -> PublishResult:
@@ -245,10 +362,26 @@ class FakePublisher:
             self.account_posts.remove(post_id)
         return result
 
+    def delete_record(self, uri: str) -> PublishResult:
+        self.deleted.append(uri)
+        result = (
+            self.delete_results.pop(0) if self.delete_results else PublishResult(ok=True, post_id=uri)
+        )
+        if result.ok:
+            for kind in self.records:
+                self.records[kind] = [r for r in self.records[kind] if r.uri != uri]
+        return result
+
     def list_post_ids(self) -> PostListResult:
         if self.list_result is not None:
             return self.list_result
         return PostListResult(ok=True, post_ids=list(self.account_posts))
+
+    def list_records(self, kind) -> RecordListResult:
+        return RecordListResult(ok=True, records=list(self.records[kind]))
+
+    def resolve_handle(self, handle) -> LookupResult:
+        return LookupResult(ok=True, value=f"did:fake:{handle}")
 
     def healthcheck(self) -> HealthResult:
         return self.health

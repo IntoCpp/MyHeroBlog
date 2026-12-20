@@ -11,7 +11,7 @@ NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 
 
 def _set_small_parts(project_dir):
-    request_path = project_dir / "generation-request.yaml"
+    request_path = project_dir / "project.yaml"
     text = request_path.read_text(encoding="utf-8")
     request_path.write_text(
         text.replace("  allow_research: false", "  allow_research: false\n  batch_source_chars: 4000"),

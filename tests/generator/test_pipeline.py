@@ -4,10 +4,10 @@ import pytest
 
 from microblogger.common.errors import FileMissingError, GenerationError
 from microblogger.common.files import load_yaml
-from microblogger.common.models import Chronicle, ChronicleEntry, GenerationProgress
+from microblogger.common.models import Chronicle, GenerationProgress
 from microblogger.common.source import read_source
 from microblogger.generator.pipeline import run_generator
-from microblogger.generator.stages import BlogGeneration
+from microblogger.generator.stages import BlogGeneration, BlogPost
 
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 STAGE_ORDER = ["chapter_analysis", "story_planning", "blog_generation"]
@@ -99,13 +99,13 @@ def test_later_stages_receive_earlier_outputs_and_stage_one_gets_the_source(stor
 
 
 def test_each_stage_uses_the_model_named_in_the_request(story_dir, fake_runner):
-    """Checks that each stage uses the model set for it in generation-request.yaml.
+    """Checks that each stage uses the model set for it in project.yaml.
 
     Setup: stage 1 and stage 3 get different models in the request. Expected: each stage
     passes its own model; stage 2 keeps the default gpt-4o.
     If it fails: the model is read from the wrong key, or the defaults are not applied.
     """
-    request_path = story_dir / "generation-request.yaml"
+    request_path = story_dir / "project.yaml"
     text = request_path.read_text(encoding="utf-8")
     text = text.replace('chapter_analysis: "gpt-4o"', 'chapter_analysis: "model-a"')
     text = text.replace('blog_generation: "gpt-4o"', 'blog_generation: "model-c"')
@@ -172,15 +172,15 @@ def test_invalid_generated_chronicle_is_not_written(story_dir, make_runner, cann
     """Checks that the final validation blocks a chronicle that breaks a rule, and that nothing
     is written when it does (ERR-3).
 
-    Setup: the AI's first post is at offset 1h, not 0s. Expected: GenerationError naming the
-    rule, and no chronicle.yaml.
+    Setup: the AI's post is longer than max_post_length (300). Expected: GenerationError naming
+    the rule, and no chronicle.yaml.
     If it fails: validate_chronicle() is skipped, or the chronicle is written before validation.
     """
     canned_payloads["blog_generation"] = BlogGeneration(
-        entries=[ChronicleEntry(entry_id="e-0001", publish_after="1h", text="Too late to start.")]
+        entries=[BlogPost(entry_id="e-0001", publish_after="0s", text="x" * 301)]
     )
 
-    with pytest.raises(GenerationError, match="must have publish_after 0s"):
+    with pytest.raises(GenerationError, match="limit is 300"):
         _run(story_dir, make_runner(payloads=canned_payloads))
 
     assert not (story_dir / "chronicle.yaml").exists()
@@ -189,12 +189,12 @@ def test_invalid_generated_chronicle_is_not_written(story_dir, make_runner, cann
 def test_empty_generation_is_refused(story_dir, make_runner, canned_payloads):
     """Checks that an AI result with no posts is refused, and no chronicle is written.
 
-    Expected: GenerationError "has no entries", and no chronicle.yaml.
+    Expected: GenerationError "produced no post", and no chronicle.yaml.
     If it fails: an empty story would be written as the chronicle.
     """
     canned_payloads["blog_generation"] = BlogGeneration(entries=[])
 
-    with pytest.raises(GenerationError, match="has no entries"):
+    with pytest.raises(GenerationError, match="produced no post"):
         _run(story_dir, make_runner(payloads=canned_payloads))
 
     assert not (story_dir / "chronicle.yaml").exists()
@@ -208,7 +208,7 @@ def test_research_flag_is_refused_until_it_exists(story_dir, fake_runner):
     If it fails: the run would go ahead as if research were off, or research may mix in facts
     that are not in the source.
     """
-    request_path = story_dir / "generation-request.yaml"
+    request_path = story_dir / "project.yaml"
     request_path.write_text(
         request_path.read_text(encoding="utf-8").replace("allow_research: false", "allow_research: true"),
         encoding="utf-8",

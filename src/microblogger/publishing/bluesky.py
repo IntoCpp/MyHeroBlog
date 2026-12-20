@@ -4,11 +4,11 @@ This is the only module that imports atproto. It does no scheduling and no ledge
 Errors are returned as PublishResult values, never raised, so the runner can apply the retry rules.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import httpx
-from atproto import Client
+from atproto import Client, models
 from atproto.exceptions import (
     BadRequestError,
     LoginRequiredError,
@@ -19,11 +19,26 @@ from atproto.exceptions import (
 )
 
 from microblogger.common.logging_setup import REDACTED, mask_secrets
-from microblogger.publishing.base import HealthResult, PostListResult, PublishResult
+from microblogger.publishing.base import (
+    AccountRecord,
+    HealthResult,
+    LookupResult,
+    PostListResult,
+    PostRef,
+    PublishResult,
+    RecordKind,
+    RecordListResult,
+    ReplyTo,
+)
 
 __all__ = ["REDACTED", "BlueskyPublisher", "translate_error"]
 
 POST_COLLECTION = "app.bsky.feed.post"  # the record type of a post in the account's repository
+RECORD_COLLECTIONS: dict[str, str] = {
+    "like": "app.bsky.feed.like",
+    "repost": "app.bsky.feed.repost",
+    "follow": "app.bsky.graph.follow",
+}
 PAGE_SIZE = 100  # the largest page listRecords allows
 
 
@@ -54,8 +69,6 @@ def _classify(exc: BaseException) -> tuple[str, bool]:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if status == 429:
             return "rate_limited", False
-        if status == 429:
-            return "rate_limited", False
         if status is not None and status >= 500:
             return "server", False
         return "rejected", True
@@ -75,6 +88,7 @@ class BlueskyPublisher:
         self._service_url = service_url
         self._factory = client_factory or Client
         self._client: Any = None  # logged in once per run, on the first post (BL-20)
+        self._dids: dict[str, str] = {}  # handle -> account id (DID), resolved once per run
 
     @property
     def _secrets(self) -> tuple[str, ...]:
@@ -89,12 +103,170 @@ class BlueskyPublisher:
             self._client = client
         return self._client
 
-    def publish(self, text: str) -> PublishResult:
+    def publish(
+        self,
+        text: str,
+        reply_to: ReplyTo | None = None,
+        quote: PostRef | None = None,
+        mentions: Sequence[str] = (),
+    ) -> PublishResult:
+        """Send a post, a reply (reply_to) or a quote post (quote). mentions become links."""
         try:
-            response = self._ensure_login().send_post(text=text)
+            client = self._ensure_login()
+            kwargs: dict[str, Any] = {"text": text}
+            facets = self._mention_facets(client, text, mentions)
+            if facets:
+                kwargs["facets"] = facets
+            if reply_to is not None:
+                kwargs["reply_to"] = models.AppBskyFeedPost.ReplyRef(
+                    root=_strong_ref(reply_to.root), parent=_strong_ref(reply_to.parent)
+                )
+            if quote is not None:
+                kwargs["embed"] = models.AppBskyEmbedRecord.Main(record=_strong_ref(quote))
+            response = client.send_post(**kwargs)
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        return PublishResult(ok=True, post_id=response.uri, cid=getattr(response, "cid", None))
+
+    def like(self, target: PostRef) -> PublishResult:
+        try:
+            response = self._ensure_login().like(target.uri, target.cid)
         except Exception as exc:
             return translate_error(exc, self._secrets)
         return PublishResult(ok=True, post_id=response.uri)
+
+    def repost(self, target: PostRef) -> PublishResult:
+        try:
+            response = self._ensure_login().repost(target.uri, target.cid)
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        return PublishResult(ok=True, post_id=response.uri)
+
+    def follow(self, handle: str) -> PublishResult:
+        try:
+            client = self._ensure_login()
+            response = client.follow(self._did_of(client, handle))
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        return PublishResult(ok=True, post_id=response.uri)
+
+    def unfollow(self, handle: str) -> PublishResult:
+        """Delete every follow record of this account whose subject is handle's account."""
+        try:
+            client = self._ensure_login()
+            did = self._did_of(client, handle)
+            for record in self._records(client, "follow"):
+                if record.subject == did:
+                    client.delete_follow(record.uri)
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        return PublishResult(ok=True)
+
+    def delete_record(self, uri: str) -> PublishResult:
+        """Delete a like, repost or follow of this account, by its AT URI."""
+        deleters = {
+            RECORD_COLLECTIONS["like"]: "delete_like",
+            RECORD_COLLECTIONS["repost"]: "delete_repost",
+            RECORD_COLLECTIONS["follow"]: "delete_follow",
+            POST_COLLECTION: "delete_post",
+        }
+        collection = _collection_of(uri)
+        if collection not in deleters:
+            return PublishResult(
+                ok=False,
+                error_code="rejected",
+                error_message=f"not a post, like, repost or follow record: {uri}",
+                permanent=True,
+            )
+        try:
+            deleted = getattr(self._ensure_login(), deleters[collection])(uri)
+        except Exception as exc:
+            return translate_error(exc, self._secrets)
+        if deleted is False:
+            return PublishResult(
+                ok=False,
+                error_code="rejected",
+                error_message="the service did not confirm the deletion",
+                permanent=True,
+            )
+        return PublishResult(ok=True, post_id=uri)
+
+    def list_records(self, kind: RecordKind) -> RecordListResult:
+        """The likes, reposts or follows of this account, page by page. Nothing is changed."""
+        try:
+            records = self._records(self._ensure_login(), kind)
+        except Exception as exc:
+            failed = translate_error(exc, self._secrets)
+            return RecordListResult(
+                ok=False,
+                error_code=failed.error_code,
+                error_message=failed.error_message,
+                permanent=failed.permanent,
+            )
+        return RecordListResult(ok=True, records=records)
+
+    def resolve_handle(self, handle: str) -> LookupResult:
+        """The account id (DID) of a handle."""
+        try:
+            did = self._did_of(self._ensure_login(), handle)
+        except Exception as exc:
+            failed = translate_error(exc, self._secrets)
+            return LookupResult(
+                ok=False,
+                error_code=failed.error_code,
+                error_message=failed.error_message,
+                permanent=failed.permanent,
+            )
+        return LookupResult(ok=True, value=did)
+
+    def _did_of(self, client: Any, handle: str) -> str:
+        handle = handle.removeprefix("@")
+        if handle not in self._dids:
+            self._dids[handle] = client.resolve_handle(handle).did
+        return self._dids[handle]
+
+    def _mention_facets(self, client: Any, text: str, handles: Sequence[str]) -> list[Any]:
+        """A mention link for each "@handle" in text. A handle that cannot be resolved stays
+        plain text: the post is still sent (a missing link is better than a missing post)."""
+        facets = []
+        encoded = text.encode("utf-8")
+        for handle in handles:
+            try:
+                did = self._did_of(client, handle)
+            except Exception:
+                continue
+            needle = f"@{handle.removeprefix('@')}".encode()
+            start = encoded.find(needle)
+            while start >= 0:
+                end = start + len(needle)
+                facets.append(
+                    models.AppBskyRichtextFacet.Main(
+                        index=models.AppBskyRichtextFacet.ByteSlice(byte_start=start, byte_end=end),
+                        features=[models.AppBskyRichtextFacet.Mention(did=did)],
+                    )
+                )
+                start = encoded.find(needle, end)
+        return facets
+
+    def _records(self, client: Any, kind: RecordKind) -> list[AccountRecord]:
+        records: list[AccountRecord] = []
+        cursor = None
+        while True:
+            params = {
+                "repo": client.me.did,
+                "collection": RECORD_COLLECTIONS[kind],
+                "limit": PAGE_SIZE,
+            }
+            if cursor:
+                params["cursor"] = cursor
+            page = client.com.atproto.repo.list_records(params)
+            for record in page.records:
+                subject = _subject_of(getattr(record, "value", None))
+                if subject:
+                    records.append(AccountRecord(uri=record.uri, subject=subject))
+            cursor = page.cursor
+            if not cursor or not page.records:
+                return records
 
     def delete_post(self, post_id: str) -> PublishResult:
         """Delete one post of this account. post_id is the AT URI stored in the ledger."""
@@ -158,3 +330,23 @@ class BlueskyPublisher:
         if did:
             details.append(f"account id: {did}")
         return HealthResult(ok=True, details=details)
+
+
+def _strong_ref(ref: PostRef) -> Any:
+    return models.ComAtprotoRepoStrongRef.Main(uri=ref.uri, cid=ref.cid)
+
+
+def _collection_of(uri: str) -> str:
+    """The collection of an AT URI: at://<did>/<collection>/<rkey>."""
+    parts = uri.removeprefix("at://").split("/")
+    return parts[1] if len(parts) >= 3 else ""
+
+
+def _subject_of(value: Any) -> str | None:
+    """The subject of a like or repost (the post URI) or of a follow (the DID)."""
+    subject = value.get("subject") if isinstance(value, dict) else getattr(value, "subject", None)
+    if isinstance(subject, str):
+        return subject
+    if isinstance(subject, dict):
+        return subject.get("uri")
+    return getattr(subject, "uri", None)

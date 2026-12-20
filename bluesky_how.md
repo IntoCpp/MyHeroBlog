@@ -52,6 +52,13 @@ Default names:
 | `BLUESKY_HANDLE` | the account handle, without `@` | `micro-test.bsky.social` |
 | `BLUESKY_APP_PASSWORD` | the app password from section 3 | `xxxx-xxxx-xxxx-xxxx` |
 
+**Linux or macOS, for the current terminal only** (lost when you close it; add the two lines to `~/.bashrc` or `~/.profile` to keep them):
+
+```bash
+export BLUESKY_HANDLE="micro-test.bsky.social"
+export BLUESKY_APP_PASSWORD="xxxx-xxxx-xxxx-xxxx"
+```
+
 **Windows, for the current PowerShell window only** (lost when you close it):
 
 ```powershell
@@ -79,15 +86,17 @@ Do not put these values in `project.yaml`, in any other file in the repository, 
 
 ## 5. What the project needs in `project.yaml`
 
-Each blog project has a `project.yaml` in its folder. These are the entries for Bluesky:
+Each blog project has a `project.yaml` in its folder. These are the entries for Bluesky (the other entries, for the story and the generation, are in the README):
 
 ```yaml
-schema_version: 1
+schema_version: 2
 platform: bluesky                       # must be "bluesky" in Phase 1
-account:
-  handle_env: "BLUESKY_HANDLE"          # name of the environment variable holding the handle
-  app_password_env: "BLUESKY_APP_PASSWORD"  # name of the environment variable holding the app password
-  service_url: "https://bsky.social"    # optional; this is the default
+characters:
+  - id: della
+    # name, identity, perspective... (see the README)
+    handle_env: "BLUESKY_HANDLE"          # name of the environment variable holding the handle
+    app_password_env: "BLUESKY_APP_PASSWORD"  # name of the environment variable holding the app password
+    service_url: "https://bsky.social"    # optional; this is the default
 publishing:
   origin: "2026-12-10T08:00:00Z"        # required to publish; not required for a dry run
   dry_run: false                        # true: show the posts, publish nothing
@@ -99,9 +108,9 @@ What each entry means:
 | Entry | Required | Purpose |
 | --- | --- | --- |
 | `platform` | yes | Must be `bluesky`. |
-| `account.handle_env` | yes | The environment variable that holds the handle. |
-| `account.app_password_env` | yes | The environment variable that holds the app password. |
-| `account.service_url` | no | The Bluesky service. Leave it out to use `https://bsky.social`. |
+| `characters[].handle_env` | yes | The environment variable that holds the character's handle. |
+| `characters[].app_password_env` | yes | The environment variable that holds the app password. |
+| `characters[].service_url` | no | The Bluesky service. Leave it out to use `https://bsky.social`. |
 | `publishing.origin` | for a publish run | The exact UTC time of the first post. Format: `YYYY-MM-DDTHH:MM:SSZ`. Not needed for a dry run. |
 | `publishing.dry_run` | no | `true` shows the posts without publishing them. Same as `--dry-run`. |
 | `verbose` | no | `true` makes `mb-blog` write debug lines to the console and `blogger.log`, as if `-v` were given. Default `false`. |
@@ -118,7 +127,7 @@ Once the environment variables are set, run the connection test. It logs in and 
 uv run mb-blog <path-to-project-folder> --testconn
 ```
 
-A successful run shows the handle and the service URL, and no password. If a variable is missing, the test names it.
+A successful run shows the handle and the service URL of each account, and no password. If a variable is missing, the test names it.
 
 ---
 
@@ -128,5 +137,5 @@ The same steps apply. Change these points:
 
 - Use an email address and a handle that belong to the character or to the publication.
 - Create a separate app password for each account, so each one can be revoked on its own.
-- Keep one account per project folder. Phase 1 supports one account.
-- Set the environment variable names in each project's `project.yaml` if you want different names for different accounts.
+- In `MM` mode each character needs an account of their own; in `SS` and `SM` mode the characters share one (see the README, "Story modes and characters").
+- Give each account its own variable names, for example `BLUESKY_HANDLE_FOR_DELLA` and `BLUESKY_APP_PASSWORD_FOR_DELLA`, and set them in the character's entry of `project.yaml`.

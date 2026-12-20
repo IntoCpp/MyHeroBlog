@@ -4,7 +4,8 @@ You read a passage of a source document for a social-media story and extract wha
 
 ## What you receive
 
-- The story title, the character's name, identity and perspective, the content guidelines, and the maximum post length.
+- The story title, the blogger characters (id, name, identity, perspective), the content guidelines, and the maximum post length.
+- Who knows whom among the blogger characters before this passage, with their relationship.
 - The story so far: the running summary from the earlier passages, and the last posts already published (when there are earlier passages).
 - The text of this passage. It is a part of the document, and it may begin or end in the middle of a chapter.
 
@@ -26,7 +27,9 @@ You read a passage of a source document for a social-media story and extract wha
    - relationships that change or matter for later events, including the objects and letters that carry them.
 7. Keep the running summary up to date. It must cover the whole story so far, not only this passage.
 8. Use only what the text says. Do not add facts from outside the text, and do not guess motives the text does not state.
-9. Keep the character's point of view in mind. Note what the character sees, does, and learns, because the posts will be written from that point of view.
+9. Keep the characters' points of view in mind. Note what each blogger character sees, does, and learns, because the posts will be written from their points of view.
+10. **Who knows whom.** For each blogger character who learns in this passage that another blogger character exists (they meet, someone tells them, they read a letter, they hear a rumour), add a `knowledge` item: `character` (the id of the one who learns), `knows` (the id of the one learned about), `relationship` and `how`. Add an item too when a relationship changes (allies fall out, enemies make peace). The relationship is one word (ally, friend, family, rival, enemy, neutral), a colon, and a short note, for example "ally: they fought side by side at the Carmes". Learning is one-way: one character may know of another long before the other knows of them. Use only the ids of the blogger characters; do not add items for other people.
+11. **Whereabouts.** For each blogger character, add a `whereabouts` item for the end of the passage: where they are, and which blogger characters are with them (ids). Leave the list empty when they are alone or apart from the others.
 
 ## Density
 
@@ -41,4 +44,4 @@ A passage of several pages gives many events, not a handful. A single paragraph 
 
 ## Output
 
-Return the structure you are given: one entry per chapter, with its events, characters, locations, and relationships, and the final running summary of the whole story so far.
+Return the structure you are given: one entry per chapter, with its events, characters, locations, and relationships, the final running summary of the whole story so far, the `knowledge` items, and the `whereabouts` items.

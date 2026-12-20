@@ -7,6 +7,8 @@
 
 Decisions previously marked **Proposed** that were not commented on in review are treated as **accepted**. Section 11 records confirmed decisions, including answers given in the last revision.
 
+**Revision 4 (multi-character blogging).** Several characters of one story can now blog from one project, on one shared account or on one account each, and react to each other's posts. The new requirements are in section 15. Where an earlier section says "the character" or "the account", read "each character" and "that character's account". `generation-request.yaml` is merged into `project.yaml` (sections 4 and 7.3).
+
 ---
 
 ## 1. Purpose
@@ -23,8 +25,8 @@ Stories and posts are defined or generated in advance. The application publishes
 
 ### 2.1 In scope (Phase 1)
 
-- One character per story run.
-- One manually created Bluesky account.
+- One or more characters per story (section 15).
+- One manually created Bluesky account per character, or one account shared by all characters (story modes, section 15.1).
 - Story content and relative publication offsets generated in advance (not invented at publish time).
 - Automatic publishing according to the predefined schedule, once the operator sets a publication origin. The Blogger is invoked periodically by the OS and must exit when it is too early to publish (no built-in wait loop).
 - Python as the primary language.
@@ -37,10 +39,8 @@ Stories and posts are defined or generated in advance. The application publishes
 
 The following must not be required or implemented in Phase 1:
 
-- Multiple characters posting as distinct identities.
-- Multiple social accounts.
 - Multiple stories running at the same time.
-- Live replies, mentions, or other audience interaction by the character.
+- Replies to the audience (people who are not story characters), and any reaction generated at the moment of publication. Reactions between story characters are generated in advance (section 15).
 - Additional publishing platforms (Threads, Tumblr, Mastodon, Micro.blog, and others).
 - Audience analytics (followers, likes, replies, reposts).
 - Generating posts at the moment of publication.
@@ -68,10 +68,10 @@ Phase 1 has a single operator: the person who prepares the story and runs the ut
 
 Typical workflow:
 
-1. The operator creates a **project folder** containing a source document and a **Generation Request**.
+1. The operator creates a **project folder** containing a source document and a **Project Configuration** (`project.yaml`): the story, the characters and their accounts, the schedule and the generation settings.
 2. The operator runs the **Story Generator** on that folder, which produces a **Story Chronicle**.
 3. The operator reviews and may edit the Story Chronicle by hand.
-4. The operator completes **Project Configuration** in the same folder (platform, credentials reference, publication origin).
+4. The operator completes the publishing settings of the Project Configuration (publication origin, dry run).
 5. The operator runs the **Blogger** on that folder, which publishes due entries and records publication status in the **Publication Ledger**.
 
 The two utilities must be usable independently. Regenerating or editing a chronicle must not require the Blogger. Publishing must not require the Story Generator to be present or to call an AI service.
@@ -84,10 +84,9 @@ Each blog project lives in its own directory. That directory contains all projec
 
 | Artifact | Official name | File name | Role |
 | --- | --- | --- | --- |
-| Story Generator input | Generation Request | `generation-request.yaml` | Describes what to generate. |
-| Source text | Source Document | path given in the Generation Request (file in the project folder) | Dedicated source file the generator reads: plain text (`.txt`) or EPUB (`.epub`), detected by file extension. Always required. |
-| Story Generator output / Blogger story input | **Story Chronicle** | `chronicle.yaml` | Generated posts and relative publication offsets. Data contract between the two utilities. |
-| Blogger input | Project Configuration | `project.yaml` | Platform, account, publication origin, operational settings. |
+| Input of both utilities | Project Configuration | `project.yaml` | The story, the source, the characters and their accounts, the story mode, the schedule, the content and generation settings, and the publishing settings. Since revision 4 it also holds what the Generation Request (`generation-request.yaml`) held; that file no longer exists. |
+| Source text | Source Document | path given in the Project Configuration (file in the project folder) | Dedicated source file the generator reads: plain text (`.txt`) or EPUB (`.epub`), detected by file extension. Always required. |
+| Story Generator output / Blogger story input | **Story Chronicle** | `chronicle.yaml` | Generated posts, reactions between characters, and relative publication offsets. Data contract between the two utilities. |
 | Blogger runtime state | Publication Ledger | `publication-ledger.yaml` | Which chronicle entries have been published or failed, or were reset to unpublished. |
 | Generator log | Generator log | `generator.log` | File log for Story Generator runs on this project. |
 | Blogger log | Blogger log | `blogger.log` | File log for Blogger runs on this project. |
@@ -105,7 +104,6 @@ Example layout (also used for tests):
 ```text
 test_data/the_gift_of_the_magi/
   TheGiftOfTheMagi.txt
-  generation-request.yaml
   chronicle.yaml
   project.yaml
   publication-ledger.yaml
@@ -284,7 +282,9 @@ Conventions:
 - Unknown fields: consumers should ignore unknown fields so the schema can extend later.
 - Version: each file has `schema_version` (integer). Phase 1 uses `1`.
 
-### 7.1 Generation Request (`generation-request.yaml`)
+### 7.1 Generation Request (merged into `project.yaml` in revision 4)
+
+Revision 4 merges this file into the Project Configuration (section 7.3, section 15.2). The settings below keep their meaning and their names, as sections of `project.yaml`; `character` is replaced by the `characters` list. The example is kept as the reference for the settings.
 
 ```yaml
 schema_version: 1
@@ -369,8 +369,11 @@ Validation rules:
 - `text` is non-empty and must not exceed `content.max_post_length` when that field is present (copied from the request so the Blogger can reject oversize posts before calling the API).
 - `publish_after` is a duration relative to publication origin. The first entry in publication order must be `0s` (or equivalent zero). Values must be non-decreasing in file order. File order is the publication order.
 - Blogger publishes only `text`. It must ignore `notes`, `in_story_time`, and `generator`.
+- Revision 4 (`schema_version: 2`) adds the characters, the kind of each entry (post or reaction), and its target. See section 15.3.
 
 ### 7.3 Project Configuration (`project.yaml`)
+
+Revision 4: `schema_version: 2`. The file also holds the generation settings of section 7.1 and the characters (section 15.2). `account` is replaced by the account fields of each character. The example below shows the publishing part as in revision 3; the full revision-4 example is in section 15.2.
 
 ```yaml
 schema_version: 1
@@ -425,6 +428,7 @@ Rules:
 - `failed` is retryable unless the error is classified permanent (see BL-15).
 - `--reset-ledger --yes` sets all entries to `unpublished` (including former `failed`) without deleting the file, and sets `time_adjustment` to `0s`.
 - `time_adjustment` is cumulative (default `0s`) and is written only by the Blogger under BL-30.
+- Revision 4: each entry also records `platform_post_cid` (the content id that replies, quotes, likes and reposts need to point to a post) and `character`. For a like, a repost or a follow, `platform_post_id` is the id of that record on the platform.
 
 ### 7.5 Generator cache files
 
@@ -582,7 +586,132 @@ The proof of concept is acceptable when all of the following are true:
 
 ---
 
+## 15. Multi-character blogging (revision 4)
+
+Several characters of one story blog from one project folder and one chronicle. Depending on the story mode, they share one account or each have their own. With separate accounts, they follow each other and react to each other's posts in a way that looks natural on social media and fits the story at that point.
+
+### 15.1 Terms and story modes
+
+- **Blogger character**: a character listed in `project.yaml`. Only these characters get entries in the chronicle, and only they take part in linked interactions. Other characters of the story can still be named in the text.
+- **Linked interaction**: an action by one character's account on another character's account: follow, unfollow, like, reply, quote or repost.
+- **Story mode**: `story_mode` in `project.yaml`, one of:
+
+| Mode | Accounts and characters | Posts |
+| --- | --- | --- |
+| `SS` | One account, one character. | As before revision 4. Example: "I can't believe Jim did that action alone." |
+| `SM` | One account shared by several characters. | Each post starts with the character's name. No linked interactions and no handles. Example: "Joe: I can't believe Jim did that action alone." |
+| `MM` | One account per character; no account is shared. | No prefix. A mention of another blogger character whom the writer knows of shows that character's handle. Linked interactions happen only in this mode. Example: "I can't believe Jim (@jim.example) did that action alone." |
+
+| ID | Requirement |
+| --- | --- |
+| MC-1 | `story_mode` is required. The configuration check refuses, before any AI call or post: `SS` with other than exactly one character; `SM` with fewer than two characters, or with characters whose account settings (`handle_env`, `app_password_env`, `service_url`) differ; `MM` with fewer than two characters, or with two characters that use the same handle variable. |
+| MC-2 | The chronicle depends on the story mode and the character list: entries are generated only for blogger characters, handles (mention placeholders, MC-12) are written only in `MM` mode, and linked interactions are generated only in `MM` mode. Changing the mode means regenerating. |
+
+### 15.2 Project Configuration (one file)
+
+| ID | Requirement |
+| --- | --- |
+| MC-3 | `project.yaml` holds every setting of the project: what `generation-request.yaml` held (section 7.1) and the publishing settings (section 7.3). `generation-request.yaml` is no longer read. |
+| MC-4 | One piece of code reads and checks `project.yaml`. `mb-generate`, `mb-blog` and every other tool use it. |
+| MC-5 | Changing a publishing setting (origin, dry run, verbose, auto-continue) never makes the generator treat the chronicle as out of date, and never changes generated content. |
+| MC-6 | Each character has: `id` (URL-safe, unique), `name`, `identity`, `perspective`, `handle_env`, `app_password_env`, optional `service_url`, optional `regenerate` (MC-21) and optional `knows_at_start` (MC-9). A character listed there blogs; there is no on/off switch. |
+| MC-7 | Every listed character must have its account variables set when a publish run, a connection test or a deletion starts. A missing variable is an error before any post (exit 1). |
+| MC-8 | No new command-line option is added for multi-character blogging. Its settings live in `project.yaml`: `story_mode`, `characters`, `interaction_level` (`low`, `normal` or `high`; default `normal`), `content.link_buffer` (default 50), and `generation.models.interactions`. |
+
+Example (MM mode):
+
+```yaml
+schema_version: 2
+story_mode: MM                      # SS | SM | MM
+story:
+  id: "gift-of-the-magi"
+  title: "The Gift of the Magi"
+source:
+  document_path: "./TheGiftOfTheMagi.txt"
+characters:
+  - id: della
+    name: "Della"
+    identity: "Della Dillingham Young; young wife in a poor New York flat, Christmas Eve."
+    perspective: "first_person"
+    handle_env: BLUESKY_HANDLE_FOR_TES_A
+    app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_A
+    knows_at_start:
+      jim: "her husband; they love each other deeply"
+  - id: jim
+    name: "Jim"
+    identity: "James Dillingham Young; Della's husband, a clerk paid twenty dollars a week."
+    perspective: "first_person"
+    handle_env: BLUESKY_HANDLE_FOR_TES_B
+    app_password_env: BLUESKY_APP_PASSWORD_FOR_TES_B
+    regenerate: "v1"                # change the label to regenerate this character once
+    knows_at_start:
+      della: "his wife; they love each other deeply"
+interaction_level: normal           # low | normal | high
+schedule: { frequency: "12h", allowed_hours: [8, 12, 18] }
+content: { language: "en", max_post_length: 300, link_buffer: 50 }
+generation:
+  models: { chapter_analysis: "gpt-4o", story_planning: "gpt-4o", blog_generation: "gpt-4o", interactions: "gpt-4o" }
+platform: bluesky
+publishing: { origin: "2026-12-20T08:00:00Z", dry_run: true }
+```
+
+### 15.3 Generation
+
+| ID | Requirement |
+| --- | --- |
+| MC-9 | Stage 1 records, per part, when a blogger character first learns that another blogger character exists (meeting, briefing, rumour), the relationship between them (ally, friend, family, rival, enemy, neutral, with a short note), and where each character is and with whom. `knows_at_start` gives what is true before the source begins. |
+| MC-10 | Stages 2 and 3 plan and write posts for every blogger character on one timeline. The schedule (`frequency`, `max_posts_per_calendar_day`) applies to each character. |
+| MC-11 | Stage 3 is asked for posts of at most `max_post_length - link_buffer` characters (for example 300 − 50 = 250), so that a name prefix and handles still fit at publish time. |
+| MC-12 | In `MM` mode, a mention of another blogger character is written as a placeholder `@{id}` (for example `@{jim}`), and only when the writer knows of that character at that point. The Blogger replaces it at publish time (MC-26), so a changed handle needs no regeneration. In `SS` and `SM` mode, and for characters who do not blog, the plain name is written. The generator replaces any placeholder that breaks these rules by the plain name. |
+| MC-13 | A new stage 4, "interactions", runs in `MM` mode after stage 3. It has its own prompt file, cache file and model setting. It reads the part's posts and the knowledge, relationship and whereabouts state, and returns the reactions of the part: likes, replies, reply threads, quotes, reposts, follows and unfollows. |
+| MC-14 | A character follows or reacts to another only when knowing that the other exists at that point of the story. A reply uses only what the replying character knows at that point (no spoilers). The generator drops any reaction that breaks this rule. |
+| MC-15 | Reply likelihood, from least to most likely: a reply to a special event; the characters are physically apart; the post mentions the replier; the post says something that may appear negative about the replier. The tone follows the relationship: allies exchange news, rivals and enemies mock each other. `interaction_level` scales how often characters react. |
+| MC-16 | A mentioned character likes the post that mentions them (added by the generator when the model did not). |
+| MC-17 | Extra interactions: (a) short reply threads, at most 3 replies after the first post; (b) quote posts for big news; (c) reposts of an ally's important post; (d) unfollow on a betrayal or break-up, follow again on reconciliation; (e) no spoilers: a reply uses only what the replier knows, and a character never posts what they hide from another blogger character (a surprise, a plan, a secret), since that character reads the posts; (f) a character may post about another's silence when they are apart. |
+| MC-18 | A character who knows another blogger character and does not follow them yet follows them in that part, unless they unfollowed on purpose (MC-17 d). The generator adds missing follows. |
+| MC-19 | Reaction timing, set by code: a reaction comes between 2 minutes and 8 hours after the post it reacts to. When the reacting character has an own post in that window, the reaction comes a few minutes after that post; otherwise at a time inside the window. When a post and a reaction have the same offset, the post comes first in the chronicle. Reactions of a part target posts of the same part. |
+| MC-20 | Each chronicle entry has a `character` and a `kind`: `post`, `reply`, `quote`, `repost`, `like`, `follow` or `unfollow`. Replies, quotes, reposts and likes name their `target` entry, which comes earlier in the chronicle. Follows and unfollows name their `target_character`. Posts, replies and quotes have a `text`; the others have none. The chronicle lists its characters (`id`, `name`) and the story mode. |
+
+### 15.4 Adding, regenerating and removing characters
+
+| ID | Requirement |
+| --- | --- |
+| MC-21 | **Regenerate label.** A character's `regenerate` value is a label, for example `"v1"`. The chronicle stores the last label used for each character. When the label in `project.yaml` differs from the stored one, `mb-generate` regenerates that character once, part by part, and then stores the new label. Later runs see the same label and continue the story. To regenerate again, the operator changes the label. The tool never writes to `project.yaml`. |
+| MC-22 | Regenerating a character replaces that character's entries, and the reactions that involve them (theirs, and those aimed at them), for every part generated so far. The other characters' posts stay unchanged. A new character with a label gets entries for the whole story so far. As for a normal part, one `mb-generate` run regenerates one part. |
+| MC-23 | A character newly added to `project.yaml` without a label gets entries from the next generated part onward. |
+| MC-24 | A character removed from `project.yaml` keeps its entries in the chronicle, but they are not published, no new entries are generated for it, and the reactions that involve it are not published either. When the character is added back, publishing resumes; a new `regenerate` label rebuilds it. |
+
+### 15.5 Publishing
+
+| ID | Requirement |
+| --- | --- |
+| MC-25 | The Blogger opens one session per account and publishes each entry on its character's account. In `SS` and `SM` mode it publishes only posts; any linked interaction in the chronicle is skipped silently, with no log line. |
+| MC-26 | Rendering at publish time: in `SM` mode, each post starts with "Name: ". A placeholder `@{id}` becomes "Name (@handle)" in `MM` mode, with a mention link to that account, and the plain name in `SS` and `SM` mode or when the character is not listed. |
+| MC-27 | Length after rendering: when the rendered text is longer than `max_post_length`, it is not an error: the Blogger turns links back into plain names, one at a time from the end, until the text fits, and logs it. If the text is still too long, it is cut to fit, ends with "…", a warning is logged, and it is published. |
+| MC-28 | Replies, quotes, likes and reposts point to the published post of their target entry (its id and content id from the ledger). A follow resolves the handle of the target character. An unfollow removes the follow record of that character. |
+| MC-29 | **Entries in the past.** An entry that is not published, and that comes before the last published entry in the chronicle (because a character was added or regenerated while the story was running), is held back: it is not published until the story is reset (`--delete-posts --yes`, then `--reset-ledger --yes`). Old posts already on the platform stay there until the reset. |
+| MC-30 | `--delete-posts --yes` deletes the posts of every character account, the likes and reposts that point to posts of blogger characters, and the follows of other blogger characters. It never removes a follow of another account. `--reset-ledger` stays ledger-only. |
+| MC-31 | The dry run lists every entry that would be published, with its character, its kind, its target and its rendered text. |
+| MC-32 | **Short log.** A publish run that publishes nothing and has no warning or error writes one line, for example `entry e-0033 is due at …; nothing is due yet`. The run header (blank line and banner) is written only when the run does something. `scripts/publish_until_done.py` no longer prints its own "Next entry … Waiting …" line. |
+
+### 15.6 Testing
+
+| ID | Requirement |
+| --- | --- |
+| MC-33 | Automated tests cover the configuration check and the three story modes, adding, removing and regenerating a character, the timing rules, the held-back entries, the follow, unfollow and reaction publishing with a fake publisher, the link removal and the cut on overflow, and the short log. |
+| MC-34 | Live tests between the two test accounts (`BLUESKY_HANDLE_FOR_TES_A`, `BLUESKY_HANDLE_FOR_TES_B`) are automated, but excluded from a normal `pytest` run; they run only with `pytest -m live`. They are run only when publishing or Blogger code changes, so the service does not flag the accounts for unusual activity. They clean up what they create. This is an exception to T-7. |
+
+---
+
 ## 14. Changes in this revision (delete after review)
+
+Revision 4:
+
+1. Multi-character blogging: new section 15 (MC-1 to MC-34).
+2. `generation-request.yaml` merged into `project.yaml` (sections 3, 4, 7.1, 7.3; MC-3).
+3. §2.1 and §2.2: multiple characters, multiple accounts, and interaction between characters are now in scope. Replies to the audience stay out of scope.
+4. §7.2 and §7.4: the chronicle and the ledger gain the fields of section 15.
+
 
 Revision 3:
 
