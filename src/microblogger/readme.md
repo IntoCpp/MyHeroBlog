@@ -9,6 +9,6 @@ The Python package behind both command-line utilities.
 | [blogger/](blogger/readme.md) | Blogger (`mb-blog`): scheduling, ledger, publish loop, one account per character, rendered text. |
 | [publishing/](publishing/readme.md) | Publisher interface and platform adapters (Bluesky in Phase 1). |
 
-The design overview is in [design.md](../../design.md). The details for each sub-folder are in that sub-folder's readme.
+The design overview is in [docs/design.md](../../docs/design.md). The details for each sub-folder are in that sub-folder's readme.
 
 Status: Phase 5 is code-complete. `common/`, `generator/` (with the real `OpenAIStageRunner`), `blogger/` (with the Bluesky publisher through `publishing/`), and `publishing/` are all in place. Revision 4 (multi-character blogging, design §16) is code-complete. Manual acceptance runs are the operator's.

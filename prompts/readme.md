@@ -11,4 +11,12 @@ The instructions for the four AI stages of the Story Generator (stage 4 runs in 
 
 The runner records the prompt file name and a short hash of its content in every cache file and in the log (see the generator readme, `src/microblogger/generator/readme.md`). That shows which prompt version produced a result.
 
-Status: **drafts**. Revision 4 added `interactions.md` and the multi-character rules in the other three; with gpt-4o, a character still sometimes posts a secret another character reads (see `review-multi-character.md`). The operator reviews and approves these prompts before the first real run (work plan, Phase 5).
+Status: **drafts**. Revision 4 added `interactions.md` and the multi-character rules in the other three; some known issues remain (below). The operator reviews and approves these prompts before the first real run (work plan, Phase 5).
+
+## Known issues
+
+Found in the revision-4 test runs of `test_data/the_gift_of_the_magi` with gpt-4o:
+
+1. **Secrets still leak.** Della posted "Found the perfect platinum fob chain for Jim's watch", and Jim liked it (the automatic like for a mention), which spoils the surprise. The "posts are public, do not post secrets" rule (MC-17 e) is in the three prompts and in every stage request in SM and MM mode (`part_runner._secret_rule`); it helped but did not remove the problem. Code cannot detect a secret. Options: a stronger model for `story_planning` and `blog_generation`; a check pass that rewrites a post which reveals a secret (one more AI call per part); or accept it.
+2. **Reaction frequency.** The first run had a mention, a reply and a like on almost every post. `normal` was made sparser ("most posts get no reaction; a reply or a quote for about one post in four") and stage 3 mentions limited to about one post in four. Tune `interaction_level` or the prompt for more or less.
+3. **Hashtags.** gpt-4o added hashtags to most posts in one run, though nothing asks for them. Add a content guideline when they are not wanted.

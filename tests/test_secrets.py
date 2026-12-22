@@ -18,9 +18,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCANNED_FILES = [
     ".env.example",
     "README.md",
-    "bluesky_how.md",
-    "requirements.md",
-    "design.md",
+    "docs/bluesky_how.md",
+    "docs/requirements.md",
+    "docs/design.md",
     "test-manual-by-operator.md",
 ]
 SCANNED_GLOBS = ["tests/fixtures/**/*"]  # test_data is not read by the tests (see tests/readme.md)

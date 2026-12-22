@@ -17,7 +17,7 @@ def missing_message(names: list[str]) -> str:
     return (
         "missing environment variables: "
         + ", ".join(names)
-        + ". Set them in the environment or in .env (see bluesky_how.md)."
+        + ". Set them in the environment or in .env (see docs/bluesky_how.md)."
     )
 
 

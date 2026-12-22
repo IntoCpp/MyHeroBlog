@@ -36,7 +36,7 @@ The posts are written in advance; publishing then follows the schedule. A projec
 
 2. Copy `.env.example` to `.env` in the repository folder and fill in the values:
    - `OPENAI_API_KEY`, needed by `mb-generate`.
-   - A Bluesky handle and app password for each account, needed by `mb-blog`. Use the variable names given in your `project.yaml` (`handle_env` and `app_password_env` of each character). To create the account and the app password, see [bluesky_how.md](bluesky_how.md).
+   - A Bluesky handle and app password for each account, needed by `mb-blog`. Use the variable names given in your `project.yaml` (`handle_env` and `app_password_env` of each character). To create the account and the app password, see [docs/bluesky_how.md](docs/bluesky_how.md).
 
    `.env` is read from the folder you run the command from. Variables already set in your environment take priority. Never commit `.env`.
 
@@ -231,7 +231,7 @@ uv run python scripts/publish_until_done.py test_data/the_gift_of_the_magi --int
 
 - It stops with exit `0` when every post is published, and with exit `1` when a post fails permanently or a run cannot start (for example, missing credentials). The message says why.
 - With `auto_continue: true`, it also generates the next part when few posts are left, so a long story keeps going.
-- Stop it at any time with Ctrl+C. After a stop or a reboot, run it again: it continues from the next unpublished post. A crash at the exact moment a post is sent can cause that one post to be published twice (see [design.md](design.md) §9).
+- Stop it at any time with Ctrl+C. After a stop or a reboot, run it again: it continues from the next unpublished post. A crash at the exact moment a post is sent can cause that one post to be published twice (see [docs/design.md](docs/design.md) §9).
 
 ### Costs
 
@@ -269,11 +269,10 @@ Provider dashboard snapshots, as reported by the operator. The usage log in each
 
 | Document | Purpose |
 | --- | --- |
-| [requirements.md](requirements.md) | The specification. When this README and `requirements.md` disagree, `requirements.md` applies. |
-| [design.md](design.md) | The design overview: principles, technology, repository layout, data flow, error handling, secrets, decisions. |
+| [docs/requirements.md](docs/requirements.md) | The specification. When this README and `docs/requirements.md` disagree, `docs/requirements.md` applies. |
+| [docs/design.md](docs/design.md) | The design overview: principles, technology, repository layout, data flow, error handling, secrets, decisions. |
+| [docs/bluesky_how.md](docs/bluesky_how.md) | How to create the Bluesky account and app password. |
 | [test-manual-by-operator.md](test-manual-by-operator.md) | The manual acceptance runs the operator still has to do and record. Deleted when empty. |
-| [review-multi-character.md](review-multi-character.md) | Decisions taken during the revision-4 work, for the operator's review. Deleted after the review. |
-| [bluesky_how.md](bluesky_how.md) | How to create the Bluesky account and app password. |
 | `.env.example` | The names of the environment variables. Copy it to `.env`. |
 | `secrets.md` | Optional local record of accounts. Git-ignored; never commit it. |
 
@@ -281,6 +280,7 @@ Provider dashboard snapshots, as reported by the operator. The usage log in each
 
 | Folder | Purpose |
 | --- | --- |
+| [docs/](docs/readme.md) | The specification, the design, and the operator guides. |
 | [src/microblogger/](src/microblogger/readme.md) | The Python package behind both tools. |
 | [prompts/](prompts/readme.md) | The instructions given to the AI for each of the four stages. |
 | [tests/](tests/readme.md) | Automated tests, run with pytest. |
@@ -342,7 +342,7 @@ Each line `DRY RUN would publish e-0001: ...` shows what a real run would post. 
 
 ### Maintenance rules
 
-1. `requirements.md` is the specification; [design.md](design.md) and the folder readmes describe how the code meets it. Keep the three consistent with the code.
+1. [docs/requirements.md](docs/requirements.md) is the specification; [docs/design.md](docs/design.md) and the folder readmes describe how the code meets it. Keep the three consistent with the code.
 2. Update the documentation in the same change as the code it describes (see `.claude/rules/project-documentation.md`).
 3. Prefer simple, maintainable solutions over new abstractions or dependencies.
 4. Features listed under [Future possibilities](#future-possibilities) are not built without the operator's approval. A new feature starts with requirements and design, then code.
@@ -352,7 +352,7 @@ Each line `DRY RUN would publish e-0001: ...` shows what a real run would post. 
 
 ## Design
 
-The design overview is in [design.md](design.md). The detailed design of each code folder is in that folder's readme:
+The design overview is in [docs/design.md](docs/design.md). The detailed design of each code folder is in that folder's readme:
 
 | Folder | Design details |
 | --- | --- |
@@ -389,12 +389,19 @@ Measure how readers engage with the stories: followers, likes, replies, reposts 
 
 Build a story from a description and web research instead of a book. For example: *"Create blog entries for the Apollo 13 crew, from the morning of the launch until their return to Earth."*
 
+### Project Manager on the local network
+
+Open the Project Manager's page from another computer on the local network, for example a Windows PC used for testing. The approved design serves the page on `127.0.0.1` only ([docs/requirements.md](docs/requirements.md) GUI-1 and §2.2), so it opens only on the machine that runs `mb-gui`. Raised in the requirements review of revision 5 (2026-12-22) and kept for later by the operator.
+
+Why it needs care: the page can delete every post of the story's accounts and lists the machine's folders. Even on `127.0.0.1`, other programs on the same machine can reach the port, and so can a web page open in the operator's browser (DNS rebinding). On the network, anyone who can reach the port could use the page.
+
+Proposal for when it is taken up:
+
+- An opt-in setting, off by default (for example `mb-gui --host 0.0.0.0`), that serves the page on the local network.
+- Allowed only with a random access token in the address that `mb-gui` prints.
+- By default, keep `127.0.0.1` and accept only requests whose `Host` header is `127.0.0.1` or `localhost` on the app's port.
+- Update GUI-1 and §2.2 of the requirements in the same change. The one-app-per-folder lock (GUI-1) is not affected.
+
 ### A desktop app for the operator
 
-A GUI app that does the job of `publish_until_done.py`, and more:
-
-- List several projects, and add a project to the list.
-- Create a project: choose a source file and a project folder, and create the project's settings file or files.
-- Edit a project's settings in forms, with a clear explanation of each option.
-- Run the checks on a project (settings, credentials, connection).
-- Start blogging a project, with visual cues that show which blogs are running and how far along each one is.
+Approved and specified as the **Project Manager** (`mb-gui`): [docs/requirements.md](docs/requirements.md) section 16 and [docs/design.md](docs/design.md) §17. It is not built yet; the user manual describes it once it is.

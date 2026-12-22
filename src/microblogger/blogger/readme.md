@@ -63,7 +63,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 ## Status
 
-Revision 4 added multi-character publishing (`accounts.py`, `selection.py`, `render.py`, design §16.5). Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `bluesky_how.md` section 6).
+Revision 4 added multi-character publishing (`accounts.py`, `selection.py`, `render.py`, design §16.5). Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `docs/bluesky_how.md` section 6).
 
 ---
 
@@ -133,6 +133,8 @@ The loop re-checks due time before each publish, using the time adjustment writt
 The ledger is saved after each entry, so a crash loses at most the in-flight post. The "duplicate after crash" case is accepted (BL-16, decision 15).
 
 ### 6.3 Scheduler (`blogger/scheduler.py`)
+
+**Approved change (revision 5, not built yet):** a late publish will no longer add its lateness to `time_adjustment`; missed entries will be caught up one per `catch_up_spacing`, and `--shift-missed` will move the story once on request. See `docs/design.md` §18.1–§18.3. This section describes the code as it is until that change is built.
 
 Pure functions, no I/O:
 

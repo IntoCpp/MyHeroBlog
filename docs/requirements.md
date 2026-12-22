@@ -1,13 +1,15 @@
 # Micro Blogger — Requirements (Phase 1)
 
 **Status:** Draft for review  
-**Source of vision and scope:** `readme.md`  
-**This file:** `requirements.md`  
+**Source of vision and scope:** the root `README.md`  
+**This file:** `docs/requirements.md`  
 **Scope of this document:** Functional and non-functional requirements for the Phase 1 proof of concept, including data and configuration contracts for the Story Generator and the Blogger.
 
 Decisions previously marked **Proposed** that were not commented on in review are treated as **accepted**. Section 11 records confirmed decisions, including answers given in the last revision.
 
 **Revision 4 (multi-character blogging).** Several characters of one story can now blog from one project, on one shared account or on one account each, and react to each other's posts. The new requirements are in section 15. Where an earlier section says "the character" or "the account", read "each character" and "that character's account". `generation-request.yaml` is merged into `project.yaml` (sections 4 and 7.3).
+
+**Revision 5 (Project Manager and schedule catch-up).** A GUI app, the Project Manager (`mb-gui`), becomes the main way to use the tools: section 16. The Blogger no longer lets late posts shift the story; missed entries are caught up (BL-11, BL-12, BL-30, BL-32, BL-33). New core features: a character can be disabled (MC-35), the posts can be written in the language of the source (SG-27), the generator suggests a check interval (SG-28), and the cost estimate uses an operator price file (SG-29). The changes are listed in section 14.
 
 ---
 
@@ -28,7 +30,8 @@ Stories and posts are defined or generated in advance. The application publishes
 - One or more characters per story (section 15).
 - One manually created Bluesky account per character, or one account shared by all characters (story modes, section 15.1).
 - Story content and relative publication offsets generated in advance (not invented at publish time).
-- Automatic publishing according to the predefined schedule, once the operator sets a publication origin. The Blogger is invoked periodically by the OS and must exit when it is too early to publish (no built-in wait loop).
+- Automatic publishing according to the predefined schedule, once the operator sets a publication origin. The Blogger is invoked periodically (by the Project Manager, by `scripts/publish_until_done.py`, or by the OS) and must exit when it is too early to publish. The Blogger itself has no wait loop; the periodic checks live in the Project Manager and the script (revision 5).
+- A local GUI app, the **Project Manager**, that lists several project folders, shows their status, edits their configuration in forms, offers the operator features of the tools as buttons, and runs projects (section 16).
 - Python as the primary language.
 - Two independent utilities: Story Generator and Blogger.
 - A platform-independent publishing interface, with Bluesky as the first adapter.
@@ -39,15 +42,15 @@ Stories and posts are defined or generated in advance. The application publishes
 
 The following must not be required or implemented in Phase 1:
 
-- Multiple stories running at the same time.
+- Several stories in one project folder. (Several project folders running at the same time, each with its own story, are in scope through the Project Manager, section 16.)
 - Replies to the audience (people who are not story characters), and any reaction generated at the moment of publication. Reactions between story characters are generated in advance (section 15).
 - Additional publishing platforms (Threads, Tumblr, Mastodon, Micro.blog, and others).
 - Audience analytics (followers, likes, replies, reposts).
 - Generating posts at the moment of publication.
-- A web UI, hosted service, or always-on cloud architecture, unless a later design phase explicitly requires a simple scheduler process.
+- A hosted service, a web UI reachable from other machines, or an always-on cloud architecture. The Project Manager is a local app: its browser page is served on `127.0.0.1` only (section 16). Publishing while the Project Manager is closed is left to the operator (cron job, scheduled task, cloud service).
 - A “brief only” generation mode with no source document (source is always a dedicated file).
 
-Future ideas in `readme.md` section 7 are recorded only as context. They must not expand Phase 1 unless this requirements document is updated and approved.
+Future ideas in the root `README.md` (section "Future possibilities") are recorded only as context. They must not expand Phase 1 unless this requirements document is updated and approved.
 
 Repeating a completed blog after a delay is a desired **future** capability. Phase 1 must support it with relative offsets in the Story Chronicle and a ledger **reset**, without implementing a full “replay campaign” product.
 
@@ -175,6 +178,9 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 | SG-12 | Log progress (stage, errors, cache hit or miss, and for each AI call the model and the settings used) to the console and to `generator.log` in the project folder. Do not log API keys or secrets. |
 | SG-25 | After a successful AI call for a stage, write the returned analysis to that stage’s cache file (section 7.5). Do not leave a partial cache file on failure. |
 | SG-26 | If a stage’s cache file exists, skip the AI call for that stage and load the file. If the cache file exists but is invalid, fail with a clear error (the operator may delete it and re-run). |
+| SG-27 | **Language of the source (revision 5).** `content.language` accepts a language code (for example `en`, `fr`) or the value `source`. With `source`, every stage is told to write every post and every reaction in the language of the source text; the model detects the language and the code does not check it. A `project.yaml` without the field keeps the default `en`, so existing projects do not change. The project template uses `source`. |
+| SG-28 | **Suggested check interval (revision 5).** When the generator writes the chronicle, it also writes `suggested_check_interval` (whole minutes) in the chronicle's `generator` block: half of the 10th percentile of the gaps between consecutive entries of kind `post` (reactions ignored), rounded down to a multiple of 5 minutes, then limited to 5–60 minutes. With fewer than two posts it is 60. The Blogger ignores it. The Project Manager and `publish_until_done.py` show it limited to the project's current `publishing.catch_up_after` in whole minutes (30 by default; at least 1, section 7.3), so that following the suggestion never makes on-time entries count as missed (BL-32). The limit is applied when the value is shown, not stored, because a publishing setting never changes generated content (MC-5). A chronicle without the field (written before revision 5) shows no suggestion until the generator writes the chronicle again. |
+| SG-29 | **Price file (revision 5).** The cost estimate (`estimated_usd` in `generation-usage.yaml` and the end-of-run line of `mb-generate`) uses the operator's price file `ongoing_blog/prices.yaml` in the repository folder: per model, input and output price in USD per million tokens. It replaces the price table in the code. A missing file, an invalid file (with a warning) or a model without a price gives no estimate (null), never an error. The file is not committed (git-ignored). |
 
 ### 5.5 Chronology, gaps, conflicts, and consistency
 
@@ -194,7 +200,7 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 | --- | --- |
 | SG-20 | Use the OpenAI Agent SDK for analysis and content generation. |
 | SG-21 | API base and credentials for the AI provider come from the environment or a local secrets mechanism, not from the Story Chronicle. The Generation Request **must** name a model id for each stage (`generation.models`). Missing stage keys default to `gpt-4o`. Files must not contain API keys. |
-| SG-22 | Research tools (web search or equivalent) are allowed only when `generation.allow_research` is true, and only as needed to clarify public facts or chronology related to the source. |
+| SG-22 | Research tools (web search or equivalent) are allowed only when `generation.allow_research` is true, and only as needed to clarify public facts or chronology related to the source. Not built yet: the generator refuses `allow_research: true` (design §14, item 9). |
 | SG-23 | The operator must be able to run generation without publishing anything. |
 | SG-24 | Each of the three stages loads its instructions from a dedicated prompt file. Changing a prompt must not require editing Python except to point at a new path if the file is moved. |
 
@@ -206,7 +212,7 @@ If `generation.allow_research` is true, the agent may also use web research. Tha
 
 A Python utility that reads a Story Chronicle and publishes entries when their scheduled time is reached. Phase 1 target platform: Bluesky.
 
-Implement as one command-line utility **invoked periodically by the OS** (for example once per minute). The process must **exit** when it is too early to publish (no unpublished entry is due yet). It must not sleep until the next due time. Phase 1 does not include a built-in wait loop or a distributed worker system.
+Implement as one command-line utility **invoked periodically**: by the Project Manager (section 16), by `scripts/publish_until_done.py`, or by the OS. The process must **exit** when it is too early to publish (no unpublished entry is due yet). It must not sleep until the next due time. The Blogger has no built-in wait loop and no distributed worker system; the periodic checks belong to its callers.
 
 ### 6.2 Inputs
 
@@ -220,7 +226,7 @@ The Blogger shall accept the path to the **project folder**. It reads Project Co
 | BL-2 | Read and validate the Story Chronicle (section 7.2). Fail fast if the chronicle is missing or invalid. |
 | BL-3 | Load the Publication Ledger if it exists; create it if it does not. |
 | BL-4 | Never publish credentials, the Generation Request, or internal notes as posts. |
-| BL-5 | Compute each entry’s due time as `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment` (BL-30). `origin` is exact time zero; do not shift to `allowed_hours`. Select entries whose due time is less than or equal to the current UTC time and that are not `published`, in order (BL-6, BL-11–BL-13). If none are due, log that it is too early and exit successfully without publishing. |
+| BL-5 | Compute each entry’s due time as `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment` (BL-30). `origin` is exact time zero; do not shift to `allowed_hours`. Select entries whose due time is less than or equal to the current UTC time and that are not `published`, in order (BL-6, BL-11–BL-13), with the spacing of missed entries (BL-32). If none are due, log that it is too early and exit successfully without publishing. |
 | BL-6 | Publish eligible entries in chronicle order (`publish_after`, then `entry_id`). |
 | BL-7 | After a confirmed successful publish, record the entry in the Publication Ledger with platform post identifier, UTC timestamp, and status `published`. |
 | BL-8 | Do not publish an entry that the ledger already marks `published` for the same chronicle identity and `entry_id`. |
@@ -231,13 +237,15 @@ The Blogger shall accept the path to the **project folder**. It reads Project Co
 
 | ID | Requirement |
 | --- | --- |
-| BL-11 | If the Blogger is not running at a scheduled time, the entry remains eligible and is published on the next run, in order. Its lateness is handled by BL-30. |
-| BL-12 | Entries are never skipped. Overdue entries are published in order, and their lateness is applied as a time adjustment (BL-30). There is no `max_lateness` setting. |
+| BL-11 | If the Blogger is not running at a scheduled time, the entry remains eligible and is published on a later run, in order. Its lateness does not move the schedule (BL-30); a missed entry is caught up (BL-32). |
+| BL-12 | Entries are never skipped and never published out of order. An overdue entry is published on the next run; when it is missed (BL-32), it is caught up with a spacing. Lateness is never added to the time adjustment by itself (BL-30); only `--shift-missed` moves the schedule (BL-33). There is no `max_lateness` setting. Entries placed before the last published entry are held back (MC-29). |
 | BL-13 | Do not reorder posts to “skip ahead” in the story. Catch-up still publishes in schedule order. |
 | BL-14 | Transient publish failures (network, rate limit, 5xx) shall be retried: up to 3 attempts per run, waiting 5 s before the second attempt and 15 s before the third; if still failing, record `failed` with the error summary and retry on a later run until success or operator intervention. Every error must be shown on the console and written to the project log file. |
 | BL-15 | Permanent failures (authentication rejected, post too long, invalid content) shall be recorded as `failed` with a reason and **not** retried indefinitely without a change. Do not retry the same payload more than once per run after a permanent error; operator must fix content or config. Show and log the error as in BL-14. |
 | BL-16 | Duplicate prevention is the Publication Ledger only. A crash after a successful post but before the ledger write may cause a duplicate. That is acceptable for Phase 1 (it can happen in ordinary social posting). Do not implement API idempotency keys or timeline scraping. |
 | BL-17 | Stop the run after a publish failure so story order is preserved; retry from the failed entry next time. |
+| BL-32 | **Catch-up of missed entries (revision 5).** An unpublished entry that can be published (its character is listed and enabled, MC-24, MC-35; not held back, MC-29) and whose due time is more than `publishing.catch_up_after` in the past (default `30m`) is **missed**. A run publishes missed entries in order, at most one per `publishing.catch_up_spacing` (default `10m`), counted from the last publish time recorded in the ledger (at once when the ledger records no publish yet), until no entry is missed any more; then normal publishing (BL-5) resumes. After a run publishes a missed entry it stops; the next run continues (so with a check interval longer than `catch_up_spacing`, one missed entry goes out per check). In MM mode reactions are spaced like any missed entry. An entry that is due but not missed (late by less than `catch_up_after`, the normal delay between two checks) is published at once, as before. Both settings are durations in `project.yaml` (section 7.3). |
+| BL-33 | **Shift instead of catch-up (revision 5).** `mb-blog PROJECT_DIR --shift-missed` adds the lateness of the first missed entry to the ledger's `time_adjustment` once, so the rest of the story moves by that time and nothing is posted in quick succession. It publishes nothing. When no entry is missed, it changes nothing and says so. It is refused in a dry run. |
 
 ### 6.5 Publishing interface (requirements, not class design)
 
@@ -266,8 +274,8 @@ The core Blogger must depend on this behavior, not on Bluesky APIs:
 | --- | --- |
 | BL-27 | A command-line **reset** restores the ledger to a first-run state: every entry becomes `unpublished`, including those that were `published` or `failed`. Clears `published_at`, `platform_post_id`, `attempts`, and `last_error` as appropriate, and sets `time_adjustment` to `0s`. Used for tests and for restarting a blog after completion. |
 | BL-28 | Reset does not modify the Story Chronicle or the source document. |
-| BL-29 | Reset is a Blogger option `--reset-ledger`. It is not the default publish run. It **must** also be given `--yes`; without `--yes` the Blogger must refuse to reset and exit with an error. |
-| BL-30 | **Time adjustment (no skipping).** Entries are never skipped. Each entry is due at `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment`. When an entry is published late, `time_adjustment` increases by its lateness (actual publish time minus its due time). The spacing between consecutive entries is therefore kept, measured from the actual publish time of the previous entry. Before each publish, the entry is re-checked against the current effective origin, so one run never publishes entries the schedule has not yet reached. `publishing.origin` in `project.yaml` is never changed. `time_adjustment` starts at `0s` and is reset by BL-27. |
+| BL-29 | Reset is a Blogger option `--reset-ledger`. It is not the default publish run. It **must** also be given `--yes`; without `--yes` the Blogger must refuse to reset and exit with an error. It also refuses while the ledger records posts still on the platform (not marked deleted by `--delete-posts`, MC-30), because the next run would publish them a second time. |
+| BL-30 | **Time adjustment (revision 5: a fixed shift).** Entries are never skipped. Each entry is due at `effective origin + publish_after`, where effective origin = `publishing.origin` + ledger `time_adjustment`. The schedule never moves by itself: a late publish does **not** change `time_adjustment` (until revision 4 it added its lateness). `time_adjustment` changes only through `--shift-missed` (BL-33) and `--reset-ledger` (BL-27). An existing ledger keeps its current value as a fixed shift. Before each publish, the entry is re-checked against the schedule, so one run never publishes entries the schedule has not yet reached. `publishing.origin` in `project.yaml` is never changed by the Blogger. `time_adjustment` starts at `0s`. |
 | BL-31 | **Accelerated dry run.** `--dry-run` (or `dry_run: true`) processes the chronicle without the timeline: every entry is listed in chronicle order, regardless of ledger status, and processed one after another with no waiting and no backoff. It validates the chronicle, config, and ledger as a normal run does. It calls no platform API and writes nothing (no ledger changes, no `time_adjustment`; the ledger is not created if missing). It writes each entry's would-be text to the console and `blogger.log`. It does not require `publishing.origin` or credentials. |
 
 ---
@@ -387,6 +395,8 @@ publishing:
   # Required for a publish run; the Blogger must not invent or write back an origin.
   origin: "2026-12-10T08:00:00Z"
   dry_run: false                        # if true, same as --dry-run (BL-31)
+  catch_up_after: "30m"                 # revision 5: a due entry older than this is missed (BL-32)
+  catch_up_spacing: "10m"               # revision 5: at most one missed entry per this time (BL-32)
 ```
 
 Validation rules:
@@ -395,13 +405,14 @@ Validation rules:
 - `chronicle.yaml` must exist in the project folder at runtime except for `--testconn`, which may run without a chronicle.
 - `publishing.origin` is required for a publish run. If it is missing or empty, the Blogger fails the run with a clear error. It does not default to “now” and does not write origin back into `project.yaml`.
 - `dry_run: true` (or `--dry-run`) runs the accelerated dry run (BL-31): nothing is published and nothing is written to the ledger. The would-be posts are written to the console and `blogger.log`. A dry run does not require `publishing.origin`.
+- Revision 5: `publishing.catch_up_after` must be at least `1m`; the configuration check refuses a shorter value (ERR-1). `publishing.catch_up_spacing` may be `0s`: no spacing beyond one missed entry per check (BL-32).
 
 ### 7.4 Publication Ledger (`publication-ledger.yaml`)
 
 ```yaml
 schema_version: 1
 story_id: "gift-of-the-magi-della"
-time_adjustment: "0s"          # cumulative; written only by the Blogger (BL-30)
+time_adjustment: "0s"          # fixed shift; changed only by --shift-missed and --reset-ledger (BL-30, BL-33)
 entries:
   e-0001:
     status: published          # unpublished | failed | published
@@ -427,7 +438,7 @@ Rules:
 - `published` is terminal for duplicate prevention until reset.
 - `failed` is retryable unless the error is classified permanent (see BL-15).
 - `--reset-ledger --yes` sets all entries to `unpublished` (including former `failed`) without deleting the file, and sets `time_adjustment` to `0s`.
-- `time_adjustment` is cumulative (default `0s`) and is written only by the Blogger under BL-30.
+- `time_adjustment` (default `0s`) is written only by the Blogger: `--shift-missed` adds to it (BL-33), `--reset-ledger` sets it to `0s`. A publish never changes it (BL-30, revision 5).
 - Revision 4: each entry also records `platform_post_cid` (the content id that replies, quotes, likes and reposts need to point to a post) and `character`. For a like, a repost or a follow, `platform_post_id` is the id of that record on the platform.
 
 ### 7.5 Generator cache files
@@ -459,8 +470,8 @@ Rules:
 | ID | Requirement |
 | --- | --- |
 | NFR-1 | Language: Python. Version to be chosen in design; prefer a currently maintained 3.x release. |
-| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser, a schema validation library (pydantic), an EPUB reader (`ebooklib`), a `.env` loader (`python-dotenv`), pytest, and the Python standard library. Do not add a web framework, database, or message queue in Phase 1. |
-| NFR-3 | Both utilities must run locally on the operator’s machine (Windows is a supported environment). |
+| NFR-2 | Dependencies should stay few: OpenAI Agent SDK, a Bluesky client library, a YAML parser (PyYAML), a comment-keeping YAML writer for `project.yaml` (`ruamel.yaml`, revision 5), a schema validation library (pydantic), an EPUB reader (`ebooklib`), a `.env` loader (`python-dotenv`), the GUI library of the Project Manager (NiceGUI, revision 5), pytest, and the Python standard library. All are normal dependencies, installed by `uv sync`. Do not add a database or message queue. |
+| NFR-3 | The utilities and the Project Manager must run locally on the operator’s machine, on Linux and on Windows. |
 | NFR-4 | A single Blogger run should finish in seconds to a few minutes for a typical day’s posts, excluding network retries. |
 | NFR-5 | Story Generator runtime may be long (minutes) because it uses an AI agent; it must still fail with a readable error rather than hang without output. |
 | NFR-6 | Files must be editable in a normal text editor. YAML comments are part of the operator experience. |
@@ -482,6 +493,8 @@ Rules:
 | CLI-6 | `--testconn` and `--reset-ledger` are exclusive of a normal publish run (or argparse must define a clear precedence). |
 | CLI-7 | On a normal publish run, if no entry is due yet, the Blogger logs that it is too early and exits with status 0. It must not wait. |
 | CLI-8 | The Blogger supports `--dry-run`: an accelerated dry run (BL-31). It publishes nothing and writes nothing. It is exclusive of `--testconn` and `--reset-ledger`. `dry_run: true` in `project.yaml` has the same effect. |
+| CLI-9 | The Blogger supports `--shift-missed` (BL-33). It is exclusive of the other run options. |
+| CLI-10 | The Project Manager starts with `mb-gui` (section 16). `scripts/publish_until_done.py` takes `--interval` in **minutes** (default 10, minimum 1; it was seconds, default 60) and prints the chronicle's suggested check interval (SG-28) at start, with the same warning as GUI-9 when `--interval` is longer than `catch_up_after`. |
 
 ---
 
@@ -507,7 +520,7 @@ Rules:
 | T-3 | Each development phase must finish with a successful pytest run. The next phase must not start while tests fail. |
 | T-4 | Tests of blog posting must **not** post to real services. They display (or capture) entries on the console and in the log file, as in dry-run. |
 | T-5 | Tests of blog posting are **not** real-time. They must not wait on Story Chronicle offsets. Eligible test publishes run immediately so the suite stays fast. |
-| T-6 | Test thoroughly but not trivially. Required coverage includes: substantial classes and functions; each user-facing feature (generate, validate files, schedule/offset computation, dry-run (`--dry-run`, writes nothing), `--testconn` without a chronicle, `--reset-ledger --yes`, refuse reset without `--yes`, ledger duplicate skip, catch-up and time adjustment (BL-30), accelerated dry run (BL-31), EPUB source extraction, early exit when nothing is due, cache hit skips the AI call, invalid cache fails clearly, argparse options including `--verbose`). Do not add tests whose only purpose is getters, setters, or other trivial wrappers. |
+| T-6 | Test thoroughly but not trivially. Required coverage includes: substantial classes and functions; each user-facing feature (generate, validate files, schedule/offset computation, dry-run (`--dry-run`, writes nothing), `--testconn` without a chronicle, `--reset-ledger --yes`, refuse reset without `--yes`, ledger duplicate skip, catch-up of missed entries and the fixed time adjustment (BL-30, BL-32, BL-33), disabled character (MC-35), suggested check interval (SG-28), price file (SG-29), comment-keeping save of `project.yaml` (GUI-22), publish step and lock (GUI-24, GUI-25), accelerated dry run (BL-31), EPUB source extraction, early exit when nothing is due, cache hit skips the AI call, invalid cache fails clearly, argparse options including `--verbose`). Do not add tests whose only purpose is getters, setters, or other trivial wrappers. |
 | T-7 | Tests must not require live OpenAI or Bluesky credentials. External services are faked or skipped with an explicit, documented reason. |
 
 ---
@@ -521,7 +534,7 @@ The following are accepted and are specified in the sections above. Kept here so
 3. Single Story Generator process, with three internal stages (chapter analysis, story planning, blog generation).
 4. Separate ledger file (not status inside the chronicle).
 5. Default max post length 300 characters.
-6. Catch-up of missed posts with time adjustment (BL-30). No entry is skipped.
+6. Catch-up of missed posts (BL-32); the time adjustment is a fixed shift (BL-30, revision 5). No entry is skipped.
 7. Stop a Blogger run after the first failed publish to preserve order.
 8. Dry-run writes nothing (no ledger change); it writes the would-publish plan to console and `blogger.log`.
 9. Environment variables for Bluesky handle and app password.
@@ -536,15 +549,17 @@ The following are accepted and are specified in the sections above. Kept here so
 18. `--testconn` on the Blogger; a chronicle is not required.
 19. argparse; `-v`/`--verbose` via a dedicated verbose function.
 20. pytest, `test_data`, no live posts in tests, no real-time waits in tests.
-21. Blogger is invoked periodically by the OS (for example once per minute) and exits when it is too early to publish. No built-in sleep loop.
+21. Blogger is invoked periodically (by the Project Manager, the script, or the OS) and exits when it is too early to publish. The Blogger has no sleep loop; the Project Manager and the script call it at an interval (revision 5).
 22. `--reset-ledger` restores a first-run ledger, including former `failed` entries, and resets `time_adjustment`.
 23. Agent prompts live in dedicated files, one per generator stage, easy to open and edit.
 24. Each generator stage writes its AI return to a YAML cache file in the project folder. If that file exists, the AI call for that stage is skipped. Delete the file to regenerate. Chronicle is not a cache.
 25. EPUB is accepted as a source format in addition to plain text. The format is detected by file extension.
 26. `--dry-run` on the Blogger (accelerated, writes nothing), in addition to `dry_run: true` in `project.yaml`.
-27. Late entries are never skipped. Lateness is applied as a time adjustment stored in the ledger (BL-30).
+27. Late entries are never skipped. Lateness does not move the schedule; missed entries are caught up, or the story is shifted once on request (BL-30, BL-32, BL-33; revision 5).
 28. Documentation: a `project-documentation` rule requires a `readme.md` hierarchy. It is applied during the coding phase.
 29. Blogger backoff for transient publish failures: 5 s, then 15 s (3 attempts per run).
+30. Revision 5: a local GUI, the Project Manager, built with NiceGUI in browser mode (section 16). It runs the existing tools as subprocesses; no new publishing or generation logic.
+31. Revision 5: catch-up defaults `catch_up_after: 30m`, `catch_up_spacing: 10m`; check interval in minutes, default 10.
 ---
 
 ## 12. Acceptance criteria (Phase 1)
@@ -555,17 +570,18 @@ The proof of concept is acceptable when all of the following are true:
 2. The operator can edit the chronicle by hand (text or offset) and the Blogger honors the edited file.
 3. With valid Bluesky credentials, config, and `publishing.origin`, the Blogger publishes due posts to the configured account.
 4. Re-running the Blogger does not duplicate already published `entry_id`s when the ledger was written successfully.
-5. Stopping the Blogger across a due time and starting it later publishes overdue posts in order, with the time adjustment applied (BL-30). No entry is skipped.
+5. Stopping the Blogger across a due time and starting it later publishes the missed posts in order, spaced by `catch_up_spacing`, until the story is on time again; later entries keep their scheduled times (BL-30, BL-32). No entry is skipped.
 6. `--reset-ledger --yes` returns all ledger entries to unpublished (including failed entries) so the same chronicle can be published again from a new (or same) origin. Reset without `--yes` does not change the ledger.
 7. `--testconn` reports connectivity without posting and without requiring a chronicle.
 8. `dry_run: true` and automated tests never post to the live service; they write the would-be posts to console and log. `--dry-run` runs accelerated and writes nothing.
 9. Credentials are not stored in the chronicle or in git-tracked example files that contain real secrets.
 10. Swapping in a second publishing adapter later would not require changing the Story Chronicle schema—only configuration and a new adapter behind the same publish interface.
 11. pytest for the phase passes before the next phase starts.
+12. Revision 5: the Project Manager adds a project folder, shows its status, saves a change made in its forms to `project.yaml` with the comments kept, and runs the project until nothing is left to publish; after the app is closed and opened again, the running project resumes and its missed entries are caught up (section 16, BL-32).
 
 ---
 
-## 13. Traceability to `readme.md`
+## 13. Traceability to `README.md`
 
 | README topic | Where specified |
 | --- | --- |
@@ -614,8 +630,8 @@ Several characters of one story blog from one project folder and one chronicle. 
 | MC-3 | `project.yaml` holds every setting of the project: what `generation-request.yaml` held (section 7.1) and the publishing settings (section 7.3). `generation-request.yaml` is no longer read. |
 | MC-4 | One piece of code reads and checks `project.yaml`. `mb-generate`, `mb-blog` and every other tool use it. |
 | MC-5 | Changing a publishing setting (origin, dry run, verbose, auto-continue) never makes the generator treat the chronicle as out of date, and never changes generated content. |
-| MC-6 | Each character has: `id` (URL-safe, unique), `name`, `identity`, `perspective`, `handle_env`, `app_password_env`, optional `service_url`, optional `regenerate` (MC-21) and optional `knows_at_start` (MC-9). A character listed there blogs; there is no on/off switch. |
-| MC-7 | Every listed character must have its account variables set when a publish run, a connection test or a deletion starts. A missing variable is an error before any post (exit 1). |
+| MC-6 | Each character has: `id` (URL-safe, unique), `name`, `identity`, `perspective`, `handle_env`, `app_password_env`, optional `service_url`, optional `regenerate` (MC-21), optional `knows_at_start` (MC-9) and optional `enabled` (MC-35, revision 5; default `true`). A listed and enabled character blogs. |
+| MC-7 | Every listed and enabled character must have its account variables set when a publish run or a connection test starts; every listed character (enabled or not) when a deletion starts, because a disabled character's earlier posts are deleted too. A missing variable is an error before any post (exit 1). |
 | MC-8 | No new command-line option is added for multi-character blogging. Its settings live in `project.yaml`: `story_mode`, `characters`, `interaction_level` (`low`, `normal` or `high`; default `normal`), `content.link_buffer` (default 50), and `generation.models.interactions`. |
 
 Example (MM mode):
@@ -680,6 +696,7 @@ publishing: { origin: "2026-12-20T08:00:00Z", dry_run: true }
 | MC-22 | Regenerating a character replaces that character's entries, and the reactions that involve them (theirs, and those aimed at them), for every part generated so far. The other characters' posts stay unchanged. A new character with a label gets entries for the whole story so far. As for a normal part, one `mb-generate` run regenerates one part. |
 | MC-23 | A character newly added to `project.yaml` without a label gets entries from the next generated part onward. |
 | MC-24 | A character removed from `project.yaml` keeps its entries in the chronicle, but they are not published, no new entries are generated for it, and the reactions that involve it are not published either. When the character is added back, publishing resumes; a new `regenerate` label rebuilds it. |
+| MC-35 | **Disabled character (revision 5).** `enabled: false` on a character makes it behave exactly like a character that is not listed (MC-24): `mb-generate` makes no new entries for it; `mb-blog` publishes none of its entries and none of the reactions that involve it; in new parts the other characters do not mention, react to or follow it, and `knows_at_start` entries about it are ignored. Only enabled characters count for the story-mode rules (MC-1): for example, `MM` with one enabled character is refused. Its settings stay in the file. Enabled again later, it publishes again; its missed parts are generated only with a new `regenerate` label, as for a new character. |
 
 ### 15.5 Publishing
 
@@ -703,7 +720,101 @@ publishing: { origin: "2026-12-20T08:00:00Z", dry_run: true }
 
 ---
 
+## 16. Project Manager (revision 5)
+
+A local GUI app that centralizes the operator's projects. It becomes the main way to use the tools; the command-line tools stay available and unchanged in use. Design: `design.md` §17.
+
+### 16.1 App, platform and project list
+
+| ID | Requirement |
+| --- | --- |
+| GUI-1 | The app starts with `mb-gui`. It serves its page on `127.0.0.1` only and opens a browser tab on it. It runs on Linux and Windows with only a web browser needed from the OS. Like the other tools, it is started from the repository folder, where `.env` and `ongoing_blog/` are found. Only one app runs per repository folder: a second `mb-gui` finds the running one through an app lock file in `ongoing_blog/` (process id and port), opens a browser tab on it and exits. A stale app lock is taken over, as in GUI-25. |
+| GUI-2 | Closing the browser tab does not stop the app: running projects go on. Opening the address again shows the app. The app stops with its **Exit** button or Ctrl+C in its terminal. |
+| GUI-3 | The app keeps a saved list of projects in `ongoing_blog/projects.yaml` in the repository folder (the folder is git-ignored). Per project: display name, absolute path, running flag, check interval in minutes, acknowledged log positions, and the last connection-test result. No secret is stored there. |
+| GUI-4 | **Add project:** the operator chooses a folder with an in-app folder browser or by pasting a path. A folder already in the list is refused. A folder with a valid `project.yaml` is added; with an invalid one, it is added with status Blocked and the reason (GUI-27). A folder without one is added with status Blocked and the offer **Create project.yaml from template**, which copies `docs/project_template.yaml` into the folder as `project.yaml`, never over an existing file. A folder with a revision-3 `project.yaml` is added with status Blocked and the offer **Convert from revision 3** (`scripts/convert_revision3.py`: preview, then `--write`). |
+| GUI-5 | **Remove project** takes the project off the list and never deletes files. It is refused while the project is running. |
+| GUI-6 | When the app starts, every listed project is loaded again and every project whose running flag is set resumes its checks. **Exit** (or Ctrl+C) stops the checks and keeps the running flags. |
+| GUI-7 | App settings: the default check interval (10 minutes); times shown in local time, UTC on demand. |
+
+### 16.2 Project overview
+
+| ID | Requirement |
+| --- | --- |
+| GUI-8 | Selecting a project shows its overview, computed from the project's files with the tools' own functions (nothing stored twice): status and its reason in words; folder (with **Open folder**); story title, id, description, story mode, platform; dry-run flag; origin (local and UTC); auto-continue and its threshold; verbose. |
+| GUI-9 | Run state: Run / Stop; the check interval and the suggested interval (SG-28) with **Use suggested**, and a warning when the check interval is longer than `catch_up_after` (entries on time would then be treated as missed, BL-32); the last and next check; the last run result (exit code and its one-line reason); the current activity (idle, publishing, generating a part, deleting). |
+| GUI-10 | Entries: the next entry (id, character, kind, text, due time in local time) and the last published entry (id, character, kind, text, published time); counts: published, publishable, total, failed (transient or permanent), held back (MC-29), not publishable (character removed or disabled), deleted from the platform; per character: last and next entry, published and still to publish, enabled or disabled. |
+| GUI-11 | Schedule: "on time", or the number of missed entries and the estimated end of the catch-up (BL-32); the fixed time shift, if any; the due time of the last publishable entry (story end estimate). |
+| GUI-12 | Generation: parts done, source progress in percent, "story complete"; pending regenerations (character, label, next part); "generation blocked" when models or prompts changed since the last part; parts and tokens so far, with a link to the cost view. |
+| GUI-13 | Credentials: per account, the variable names with "set" or "missing" (never the values), and whether `OPENAI_API_KEY` is set; the date and result of the last connection test. The app never edits `.env`; it offers **Open .env**. |
+
+### 16.3 Project actions
+
+| ID | Requirement |
+| --- | --- |
+| GUI-14 | Only one action runs at a time per project. **Stopped-only** actions are refused while the project is running, with the message "Stop the project first". |
+| GUI-15 | **Run / Stop:** while running, the app runs one publish step per check interval: the same step as `scripts/publish_until_done.py` (GUI-24). Run is refused when the origin is not set or credentials are missing, and is not offered in a dry run. |
+| GUI-16 | Buttons that run the existing tools: **Publish now** (one `mb-blog` run; same guards as Run); **Test connection** (`mb-blog --testconn`, result per account); **Generate next part** (`mb-generate`; warns that it costs money; disabled when the story is complete); **Allow mixed settings once** (`mb-generate --allow-mixed-settings`; only when generation is blocked by a changed model or prompt); **Regenerate from part N** (`mb-generate --redo-from N`; stopped only; warns about held-back entries); **Delete story posts** (`mb-blog --delete-posts --yes`; stopped only; the operator types the story id to confirm; explains what is deleted and kept and the daily rate limit; refused in a dry run); **Reset ledger** (`mb-blog --reset-ledger --yes`; stopped only; while posts are still on the platform, the reset path of GUI-19); **Shift the story** (`mb-blog --shift-missed`; stopped only; shown only when entries are missed, next to the catch-up message). |
+| GUI-17 | **Preview:** a table of the upcoming entries (entry, character, kind, text, due time in local time) for the current origin or a chosen one, computed in the app with the scheduler functions. It writes nothing. The command-line dry run is not offered in the app. |
+| GUI-18 | **Reset failed entry:** when the next entry failed permanently, sets it back to unpublished (the script's "R" answer), with "fix the cause first". |
+| GUI-19 | **Restart story:** a wizard (stopped only): delete story posts, reset the ledger, optionally regenerate from part 1, set a new origin. The steps are checkboxes with progress. **Reset path:** a reset leaves no story post on the platform and the project files ready for a re-run. While the ledger records posts still on the platform, the CLI refuses the reset (BL-29), so **Reset ledger** (GUI-16) and the reset step of this wizard offer: **Delete the posts, then reset** (recommended: Delete story posts with its confirmation, then the reset; posts already removed by hand are found and marked by the deletion); **Reset anyway** (typed story id; the app resets the ledger itself under the lock, as for Reset failed entry; the posts left on the platform stay there and the story is published again next to them); or **Stop here** (the operator fixes it by hand). When a step fails, the app shows the cause and again offers a path that fixes it (retry, for example after the daily deletion limit or after fixing credentials; Reset anyway for the reset step) or Stop here; steps already done are not run again when the operator continues. Deleting caches stays a manual last resort. |
+| GUI-20 | **Set origin:** a date-time picker in local time with "Now" and "Now + 1 h"; stored as UTC in `publishing.origin`. **Regenerate character:** sets a new `regenerate` label (the next free `vN`) and explains the cost and the held-back effect. **Verbose for one run:** adds `-v` to the next tool run. **Open folder / Open log / Open chronicle / Open .env:** opens the OS file manager or default editor. |
+
+### 16.4 Configuration and character forms
+
+| ID | Requirement |
+| --- | --- |
+| GUI-21 | `project.yaml` is edited in forms, not as YAML: one form per section, every field of `ProjectConfig` except `schema_version`, each with a short help text taken from the template's comments. A character has its own form (also stored in `project.yaml`), including `enabled` (MC-35). **Add character** opens an empty form; in SM mode the account fields are copied from the other characters. There is no **Remove character**: a character is removed by a hand edit of `project.yaml` (MC-24), and the app offers Disable instead (MC-35), so a character that is still in the chronicle, the ledger and the logs keeps its settings. `allow_research` is shown disabled, "not available yet". `platform` is read-only. `.env` values are never shown: account variables show "set" or "missing". |
+| GUI-22 | **Save / Cancel.** Save validates the whole file with the tools' own check (MC-4) before writing; on failure nothing is written and the message names the field. The write keeps the file's comments and key order and is atomic. Cancel reloads the file. Leaving a form with unsaved changes asks first. When the file changed on disk while the form was open, Save warns before overwriting. |
+| GUI-23 | Save shows non-blocking warnings: `story_mode` changed (needs regeneration from part 1, MC-2); a model changed (generation stops until "allow mixed settings" or "regenerate from part N"); `story.id` changed (the ledger no longer matches); a character `id` changed (its entries are no longer published). When a character is added or renamed and its name is not found in the source document (case and apostrophe style ignored), a warning is shown. |
+
+### 16.5 Running projects
+
+| ID | Requirement |
+| --- | --- |
+| GUI-24 | A check runs the existing Blogger as a subprocess, from the repository folder, so `.env` is read as usual. The publish step of `scripts/publish_until_done.py` is one function in the installed package, used by the script (in-process) and by the app (as a subprocess that reports one result line); the script's behaviour does not change except the interval unit and the suggested interval (CLI-10) and the lock (GUI-25). No new publishing or generation logic is added for running. |
+| GUI-25 | **Lock file:** the publish step (used by the app and `publish_until_done.py`) and every app action that writes hold a lock file, `.microblogger.lock`, in the project folder while they run, so two runs never publish at the same time on one project. The lock holds the process id and the time it was taken. A lock is stale, and is taken over with a warning, when its process no longer exists or when it was taken before the last start of the machine (a process id reused after a reboot). When the lock is held by a running process, the step publishes nothing and returns *busy*: the app skips that check, keeps the project running and its status, and shows "skipped: the project is busy (process N)" as the last check result; the script prints one line and waits for the next interval. An app action that needs the lock is refused with "The project is busy (process N)". A tool started by hand (`mb-blog`, `mb-generate`) does not take the lock (known limit). |
+| GUI-26 | A permanent failure of the next entry stops the checks and shows the Blocked status with **Reset failed entry** (it replaces the script's "[S]top / [R]eset" question in the app). When nothing is left to publish (after auto-continue, if on, had its chance to add a part), running stops by itself, as the script does: the status is Complete when the story is complete, otherwise Ready with the reason "all entries published; generate the next part". |
+
+### 16.6 Status
+
+| ID | Requirement |
+| --- | --- |
+| GUI-27 | Each project shows one status: **Blocked** (red: `project.yaml` missing, invalid or in the old format; source file missing; no chronicle, no origin or missing credentials for Run, except in a dry run (BL-31); next entry failed permanently; generation blocked while nothing is left to publish; the last run failed for a reason the next run repeats, for example a ledger of another story), **Ready** (green: valid, not running), **Running** (blue, with the next post's local time or "catching up"), **Running with new warnings** (yellow), **Dry run** (grey; Run not offered), **Complete** (check mark). When several apply, the first in this order wins: Blocked, Dry run, Complete, Running with new warnings, Running, Ready (design §17.4). Blocked comes from the project's state and clears when the cause is fixed. A spinner shows while a tool runs. |
+| GUI-28 | A badge counts the new WARNING and ERROR lines of the project's logs. Opening the logs or **Acknowledge all** clears it; the app remembers, per log file, the position up to which lines are acknowledged. Identical repeated lines are grouped with a count. |
+
+### 16.7 Logs, chronicle and cost views
+
+| ID | Requirement |
+| --- | --- |
+| GUI-29 | **Logs:** a tab per log file (`blogger.log`, `generator.log` and their rotated files), the last part of the file, WARNING and ERROR coloured, filters (all, warnings and errors, new since last acknowledged), following the file while a run is active, and **Open in OS**. |
+| GUI-30 | **Rotate log** (stopped only): the rotated files move up one number (`.2` to `.3`, then `.1` to `.2`), the log becomes `.1`, and the next run writes a new log. `.1` is always the newest rotated file. The acknowledged positions move with the files (the live log's position becomes that of `.1`); the new live log starts at position 0. |
+| GUI-31 | **Chronicle:** a read-only table of the entries (id, character, kind, target, text, due time in local time, ledger status, published time, last error), filtered by character and status; held-back, missed and not-publishable entries are marked. Editing stays a hand edit (**Open chronicle**). |
+| GUI-32 | **Cost:** total tokens and estimated USD for the project and per model: the tokens recorded in `generation-usage.yaml` at the current prices of the price file (SG-29), so a price edit updates the view; a model without a price shows no estimate. The prices of the models used are editable in place. Text: "estimate at your prices; your provider's invoice is the reference". |
+
+### 16.8 Rules and testing
+
+| ID | Requirement |
+| --- | --- |
+| GUI-33 | The app never shows or logs secret values, never overwrites an existing `project.yaml` with the template, and removes or renames project files only through the tools it runs (for example `--redo-from` deletes the caches of the parts it regenerates; the revision-3 conversion removes `generation-request.yaml` after its backup) and through **Rotate log**. It reads and checks `project.yaml` only through the tools' loader (MC-4). |
+| GUI-34 | The GUI code is a separate package that imports the core packages; the core never imports the GUI. A test checks this rule. |
+| GUI-35 | The GUI's logic (app list, status, preview, log reader and rotation, cost, form-to-configuration mapping, name check) is tested without a browser, without sleeping and without reading the wall clock. A few view flows use NiceGUI's test client. |
+
+---
+
 ## 14. Changes in this revision (delete after review)
+
+Revision 5:
+
+1. Project Manager GUI: new section 16 (GUI-1 to GUI-35); CLI-10; §2.1 and §2.2 (a local GUI and the periodic checks are in scope; several project folders may run at the same time); §6.1; decisions 21 and 30.
+2. Catch-up instead of drift: BL-30 rewritten (the time adjustment is a fixed shift), BL-5, BL-11, BL-12 updated, new BL-32 and BL-33, CLI-9, §7.3 and §7.4 (`catch_up_after`, `catch_up_spacing`, `time_adjustment`), T-6, decisions 6, 27 and 31, acceptance 5.
+3. Disabled character: MC-6, MC-7, new MC-35.
+4. `content.language: source` (SG-27), suggested check interval (SG-28), price file (SG-29); SG-22 notes that research is not built.
+5. NFR-2 (ruamel.yaml, NiceGUI, normal dependencies; the "no web framework" rule is dropped), NFR-3 (Linux and Windows).
+6. The documents moved to `docs/`.
+7. Requirements review of 2026-12-22: BL-32 (which entries are missed; first catch-up without an earlier publish), SG-28 (older chronicles), SG-29 (invalid price file), T-6, acceptance 12, GUI-1, GUI-4, GUI-6, GUI-24, GUI-26, GUI-27 (dry run, missing chronicle, precedence), GUI-30, GUI-32, GUI-33; references to the root `README.md`.
+8. Operator answers of 2026-12-22 (planning, Clarifications 2 to 4): BL-32 (a run stops after a missed entry), GUI-24 (the step is in the installed package), GUI-25 (lock name, scope, known limit).
+9. Operator answers to the requirements review (2026-12-22): SG-28, GUI-9, CLI-10 (the suggestion is shown limited to `catch_up_after`, with a warning; RR-1); GUI-25 (busy lock, stale lock after a reboot; RR-2); GUI-1 (one app per repository folder; RR-3); GUI-21 (no Remove character; RR-4); GUI-16, GUI-19 (reset path with a way out; RR-5); BL-29 states the reset guard that is already built.
+10. Operator answers to the requirements review, second pass (2026-12-22): §7.3 and SG-28 (`catch_up_after` at least `1m`, `catch_up_spacing` may be `0s`; RR-8). Serving the page to other machines (RR-7) is recorded in the README under "Future possibilities"; GUI-1 and §2.2 are unchanged.
 
 Revision 4:
 
