@@ -8,13 +8,62 @@ It has two command-line tools:
 
 - **`mb-generate`** reads a book (plain text or EPUB) and uses an AI model to write the characters' posts and their reactions to each other, each with a delay from the first post. The result is the **chronicle**, `chronicle.yaml`.
 - **`mb-blog`** publishes the chronicle's posts, replies, likes and follows on Bluesky when each one is due, each on its character's account, and remembers what is already out.
-- (+) Test tool: `uv run python scripts/publish_until_done.py ../MyHeroBlogProjects/TheThreeMusketeers/ --interval 1800`
+- **`mb-gui`**, the **Project Manager**, is the main way to use both: a local app in your browser that lists your project folders, shows their status, edits `project.yaml` in forms, and publishes on schedule (see [Project Manager (GUI)](#project-manager-gui)).
+- (+) Test tool: `uv run python scripts/publish_until_done.py ../MyHeroBlogProjects/TheThreeMusketeers/ --interval 30` (minutes)
 
 The posts are written in advance; publishing then follows the schedule. A project folder holds one story, with one or more characters (see [Story modes and characters](#story-modes-and-characters)).
 
 ---
 
 ## User manual
+
+### Project Manager (GUI)
+
+Start it from the repository folder:
+
+```powershell
+uv run mb-gui
+```
+
+It opens a browser tab on `http://127.0.0.1:8080` (another free port if 8080 is taken). The page is served on your machine only. Closing the tab does not stop the app: running projects go on, and opening the address again shows them. Stop it with **Exit** (top bar) or Ctrl+C in its terminal; the projects that were running resume at the next start, and the entries missed meanwhile are caught up. A second `mb-gui` in the same folder only opens a tab on the running one. The app keeps its list of projects in `ongoing_blog/projects.yaml` (no secret is stored there) and never edits `.env`.
+
+**Add a project.** **+ Add project**, then browse to the project folder or paste its path. A folder without `project.yaml` offers **Create project.yaml from template** (a copy of [docs/project_template.yaml](docs/project_template.yaml)); a revision-3 file offers **Convert from revision 3**. **Remove from list** (the "..." menu of the overview) never deletes files.
+
+**The tree** shows each project (click it for its overview) with a status dot and a badge with the count of new warnings and errors in its logs. The status, first match wins:
+
+| Status | Meaning |
+| --- | --- |
+| Blocked (red) | Something must be fixed first: `project.yaml` missing or invalid, source file missing, the next entry failed permanently, generation blocked with nothing left to publish; and, to run, no chronicle, no origin or missing credentials. The reason is shown; the status clears when the cause is fixed. |
+| Dry run (grey) | `publishing.dry_run: true`: nothing is ever posted, and Run is not offered. |
+| Complete (check mark) | Every entry is published and the story is complete. |
+| Running with new warnings (yellow) | Running, with new WARNING or ERROR lines in the logs. **Acknowledge all** or opening the logs clears the badge. |
+| Running (blue) | Publishing on schedule; the reason gives the next post's time, or "catching up (N missed)". |
+| Ready (green) | Valid and stopped. |
+
+**Overview.** The run state and the check interval (minutes, default 10; **Use suggested** takes the chronicle's suggestion; a warning shows when it is longer than `catch_up_after`), the next and last post, counts, the schedule (on time, or the missed entries and the estimated end of the catch-up, with **Shift the story**), generation progress and tokens, each character, the credentials ("set" or "missing", never the values) and the last connection test.
+
+**Actions.** Only one action runs at a time per project; the destructive ones need the project stopped ("Stop the project first").
+
+| Button | What it does |
+| --- | --- |
+| Run / Stop | Runs one publish step per interval, like `publish_until_done.py`. Needs an origin and the credentials. Stops by itself when the next entry failed permanently (then **Reset failed entry**, after fixing the cause) or when everything is published. |
+| Publish now | One `mb-blog` run. |
+| Test connection | `mb-blog --testconn`. |
+| Generate next part | `mb-generate` (costs money). **Allow mixed settings once** appears when a model or prompt changed. |
+| Regenerate from part N | `mb-generate --redo-from N`. |
+| Restart story... | A wizard: delete the story posts, reset the ledger, optionally regenerate from part 1, set a new origin. |
+| Delete story posts | `mb-blog --delete-posts --yes`, after you type the story id. |
+| Reset ledger | `mb-blog --reset-ledger --yes`; while posts are still on the platform it offers to delete them first, or **Reset anyway**. |
+| Set origin | The time of the first post, in local time, with **Now** and **Now + 1 h**; stored in UTC. |
+| Verbose for one run | Adds `-v` to the next tool run. |
+
+**Configuration and Characters.** `project.yaml` is edited in forms, one tab per section, with a help text under each field. **Save** checks the whole file with the tools' own check and writes nothing if it fails; your comments in the file are kept. Saving shows warnings for changes with consequences (story mode, a model, the story id, a character id, a character name not found in the book). A character is disabled rather than removed (remove it by hand in `project.yaml` if needed); **Regenerate character** sets its next `regenerate` label.
+
+**Characters.** A list of the story's characters (name, short identity, enabled or disabled); a click opens the character's form, which links to the character's public Bluesky page.
+
+**Chronicle, Cost, Logs.** A read-only table of the entries with their ledger status (**Try another origin** shows the due times for another start time, before **Set origin**; nothing is written); tokens and estimated cost per model, with the prices editable (stored in `ongoing_blog/prices.yaml`; an estimate only, your provider's invoice is the reference); the logs with filters, **Open in OS** and **Rotate log** (the log becomes `.1`, older files move up).
+
+The command-line tools below stay available and work as before.
 
 ### Words used in this manual
 
@@ -59,6 +108,9 @@ The posts are written in advance; publishing then follows the schedule. A projec
 | `cache-part-NNN-<stage>.yaml` | `mb-generate` | The result of each AI stage for each part, so a stage is never paid for twice. |
 | `publication-ledger.yaml` | `mb-blog` | Which entries are published, when, and any errors. |
 | `generator.log`, `blogger.log` | both tools | What each run did. |
+| `.microblogger.lock` | the publish step | Present while `publish_until_done.py` (or the Project Manager) runs a step on the project, so two runs never publish at the same time. Removed at the end; a lock left by a crash is taken over. |
+
+**A new project.** [docs/project_template.yaml](docs/project_template.yaml) is a `project.yaml` with every setting explained. Copy it into the project folder as `project.yaml` and replace its example values (`my-story`, `./source.txt`, the character `hero`). It starts in dry run, with no origin.
 
 **Projects made before revision 4** (with a `generation-request.yaml`) are refused. Convert them once with `uv run python scripts/convert_revision3.py <project folder> --write` (see [scripts/](scripts/readme.md)).
 
@@ -106,6 +158,7 @@ In MM mode, the AI writes `@{id}` (for example `@{jim}`) to mention a character 
 
 - **Add:** list the character in `project.yaml`. They write from the next part on. To give them posts in the parts already made, also give them a `regenerate` label (next section).
 - **Remove:** delete the character from the list. Their entries stay in the chronicle but are no longer published, nor are the reactions to them.
+- **Disable:** set `enabled: false` on the character. It is then treated exactly as if it were removed (no new posts, nothing of it published, the others no longer mention, react to or follow it in new parts), but its settings stay in the file. Disabled characters do not count for the story mode: MM still needs two enabled characters. Its account variables are not needed to publish, but `--delete-posts` needs them, because it deletes the character's earlier posts too. Set `enabled: true` again to bring it back; to fill the parts it missed, also give it a new `regenerate` label.
 
 #### Regenerating one character
 
@@ -187,6 +240,7 @@ uv run mb-blog --help
 | `--testconn` | Logs in to the account and reads the profile. Posts nothing. Prints the handle, never the password. |
 | `--delete-posts --yes` | Deletes **every post of every character's Bluesky account**, so the story can start again. In MM mode it also deletes the likes and reposts of the characters' posts, and the follows between the characters; it never removes a follow of another account. Posts already deleted by hand do not stop it, and posts the ledger does not know are deleted too. Use it only with an account that holds nothing but the story. Bluesky limits deletions; if it stops on a rate limit (exit 1), run it again the next day. |
 | `--reset-ledger --yes` | Marks every entry as unpublished again. Refused while posts are still on Bluesky: run `--delete-posts --yes` first. |
+| `--shift-missed` | After a pause (PC off, script stopped), moves the rest of the story later by the time missed, instead of catching up the missed posts one by one. Posts nothing and needs no credentials. Changes nothing when no post is missed. |
 | `-v`, `--verbose` | Adds debug lines to the console and to `blogger.log`. |
 
 **Main settings in `project.yaml`:**
@@ -196,13 +250,17 @@ uv run mb-blog --help
 | `characters[].handle_env`, `characters[].app_password_env` | For each character, the names of the environment variables that hold the Bluesky handle and app password. Never the values. |
 | `publishing.origin` | The date and time of the first post, for example `"2026-12-07T18:10:00Z"`. Each post is due at origin + its `publish_after`. Required to publish. |
 | `publishing.dry_run` | `true` = never publish; every run is a dry run. |
+| `publishing.catch_up_after` | A post due longer ago than this is *missed* (after a pause) and is caught up. Default `30m`, at least `1m`. |
+| `publishing.catch_up_spacing` | While catching up, at most one missed post per this time. Default `10m`. |
+| `content.language` | The language of the posts: a code such as `en` or `fr`, or `source` for the language of the book. Default `en`; the template uses `source`. |
 | `auto_continue` | `true` = generate the next part automatically when few posts are left (see below). Default `false`. |
 | `continue_when_unpublished_below` | The "few posts left" limit for auto-continue. Default `5`. |
 | `verbose` | `true` = always log debug lines, as with `-v`. |
 
 **Good to know:**
 
-- Posts are published in order and never skipped. A late post moves the following ones, so they keep their spacing; overdue posts do not go out in a burst.
+- Posts are published in order and never skipped, and the schedule never moves by itself: a post published a few minutes late does not delay the next ones.
+- **Catch-up after a pause.** Posts due longer ago than `catch_up_after` (30 minutes) are *missed*. They are published in order, at most one per `catch_up_spacing` (10 minutes) and one per run, until the story is on time again; the following posts keep their own times. Example: entries every 2 hours and the PC off from 09:00 to 15:00: the posts due at 10:00, 12:00 and 14:00 go out at 15:00, 15:10 and 15:20 (with a check every 10 minutes), and the 16:00 post at 16:00. To move the rest of the story instead, run `--shift-missed`.
 - A temporary error (network, rate limit) is retried after 5 s and 15 s, then again on the next run. A permanent error stops publishing at that entry. Fix the cause, then set the entry's `status` back to `unpublished` in `publication-ledger.yaml`.
 - If a credential variable of any character is missing, the run names it and stops before posting.
 - **Short log.** A run with nothing to publish writes one line, for example `entry e-0033 is due at …; nothing is due yet`. The run header (a blank line and a banner) is written only when a run does something, so a scheduled task does not fill `blogger.log`.
@@ -215,20 +273,22 @@ Exit codes: `0` success, nothing due, or dry run; `1` an error or a failed entry
 
 ### Publish until done (real-life test)
 
-The script runs `mb-blog` again and again, waiting between runs, until every post is published. It is in [`scripts/`](scripts/readme.md).
+The script runs a publish step (the normal `mb-blog` run, under the project lock) again and again, waiting the interval after each step, until every post is published. It is in [`scripts/`](scripts/readme.md).
 
 > **This posts to the live service.** Set `publishing.dry_run: false` in `project.yaml`, set the credentials, and use a test account.
 
 ```powershell
 uv run python scripts/publish_until_done.py test_data/the_gift_of_the_magi
-uv run python scripts/publish_until_done.py test_data/the_gift_of_the_magi --interval 300
+uv run python scripts/publish_until_done.py test_data/the_gift_of_the_magi --interval 5
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `PROJECT_DIR` | The project folder. Required. |
-| `--interval SECONDS` | Wait between runs. Default 60. |
+| `--interval MINUTES` | Wait after each run. Default 10, at least 1. |
 
+- At start it prints the **suggested check interval** of the chronicle (written by `mb-generate`: half the usual time between posts, between 5 and 60 minutes, and at most `catch_up_after`), and warns when `--interval` is longer than `catch_up_after`: on-time posts would then count as missed and be spaced out.
+- If another run holds the project lock (for example the Project Manager), it prints one line and waits for the next check.
 - It stops with exit `0` when every post is published, and with exit `1` when a post fails permanently or a run cannot start (for example, missing credentials). The message says why.
 - With `auto_continue: true`, it also generates the next part when few posts are left, so a long story keeps going.
 - Stop it at any time with Ctrl+C. After a stop or a reboot, run it again: it continues from the next unpublished post. A crash at the exact moment a post is sent can cause that one post to be published twice (see [docs/design.md](docs/design.md) §9).
@@ -237,7 +297,14 @@ uv run python scripts/publish_until_done.py test_data/the_gift_of_the_magi --int
 
 Every AI call made by `mb-generate` adds a record to `generation-usage.yaml`: the part, the stage, the model, the tokens used, and an estimated cost in USD. Each run ends with its total.
 
-The estimate uses the price table in `src/microblogger/generator/usage.py`. A model without a price there shows no estimate (`estimated_usd: null`). Your provider's invoice is always the reference.
+The estimate uses your price file, `ongoing_blog/prices.yaml` in the repository folder (git-ignored, so your prices stay local). A model without a price there, a missing file or an invalid one shows no estimate (`estimated_usd: null`) and never stops a run. Your provider's invoice is always the reference.
+
+```yaml
+schema_version: 1
+models:
+  gpt-4o: { input_per_million: 2.50, output_per_million: 10.00 }      # USD per million tokens
+  gpt-6-luna: { input_per_million: 0.10, output_per_million: 0.50 }
+```
 
 Runs that read every stage from its cache file make no AI call and cost nothing.
 
@@ -254,7 +321,7 @@ Provider dashboard snapshots, as reported by the operator. The usage log in each
 | 2026-12-08 (later) | 28 | 77,501 | $0.27 | 1.6% | Musketeers fresh measurement, 2 parts at 26,600 characters: 6 requests, 23,800 tokens, $0.08. This matches the increase since the previous row exactly. |
 | 2026-12-08 (model test) | 62 | 342,620 | $1.91 | 1.6% | Four-model comparison on parts 1 and 2 of the Musketeers, 7 requests per model. The four model totals add up to 236,776 tokens and 28 requests. The rest of the increase since the previous row (6 requests, 28,343 tokens) is not itemized yet. |
 
-**Model comparison.** The four-model comparison on the Musketeers (GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra) cost about $1.18 in estimated calls, from $0.01 for Luna to $0.84 for Astra. Prices, token counts and the posts of each model are in [tests_models.md](test_data/the%20three%20musketeers/tests_models.md). These models are not yet in the price table in `usage.py`, so the usage log shows no estimate for them.
+**Model comparison.** The four-model comparison on the Musketeers (GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra) cost about $1.18 in estimated calls, from $0.01 for Luna to $0.84 for Astra. Prices, token counts and the posts of each model are in [tests_models.md](test_data/the%20three%20musketeers/tests_models.md). Add their prices to `ongoing_blog/prices.yaml` to get an estimate for them.
 
 **Estimated price for the whole Musketeers book** (estimates from two parts of 26,600 characters, about 50 parts for the book):
 
@@ -401,7 +468,3 @@ Proposal for when it is taken up:
 - Allowed only with a random access token in the address that `mb-gui` prints.
 - By default, keep `127.0.0.1` and accept only requests whose `Host` header is `127.0.0.1` or `localhost` on the app's port.
 - Update GUI-1 and §2.2 of the requirements in the same change. The one-app-per-folder lock (GUI-1) is not affected.
-
-### A desktop app for the operator
-
-Approved and specified as the **Project Manager** (`mb-gui`): [docs/requirements.md](docs/requirements.md) section 16 and [docs/design.md](docs/design.md) §17. It is not built yet; the user manual describes it once it is.

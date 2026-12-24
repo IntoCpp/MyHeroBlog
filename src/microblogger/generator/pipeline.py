@@ -73,7 +73,9 @@ class RunResult:
 
 
 def _load_config(paths: ProjectPaths) -> ProjectConfig:
-    config = load_project(paths)
+    """project.yaml, with the disabled characters left out: the generator treats them as not
+    listed (MC-35)."""
+    config = load_project(paths).enabled_only()
     if config.generation.allow_research:
         # Refused rather than ignored: the operator asked for research the generator cannot do yet.
         raise GenerationError(
@@ -258,13 +260,13 @@ def _rewind(paths: ProjectPaths, progress: GenerationProgress, from_part: int) -
     )
 
 
-def _check_settings(progress: GenerationProgress, config: ProjectConfig, allow: bool) -> None:
-    """Refuse to continue with a model or prompt other than the one the last part used.
+def settings_changes(progress: GenerationProgress, config: ProjectConfig) -> list[str]:
+    """The models and prompts that differ from the ones the last part used (empty when none).
 
     Only models and prompts are compared, never the publishing settings (MC-5).
     """
-    if not progress.parts or allow:
-        return
+    if not progress.parts:
+        return []
     last = progress.parts[-1]
     changed = []
     for spec in stages_for(config.story_mode):
@@ -275,6 +277,40 @@ def _check_settings(progress: GenerationProgress, config: ProjectConfig, allow: 
             changed.append(f"{spec.name} model {last.models.get(spec.name)} -> {model}")
         if last.prompt_sha256.get(spec.name) != prompt_fingerprint(spec):
             changed.append(f"{spec.name} prompt changed")
+    return changed
+
+
+def mode_change(chronicle: Chronicle | None, config: ProjectConfig) -> str | None:
+    """A message when project.yaml's story mode differs from the chronicle's (MC-2), else None."""
+    if chronicle is None or chronicle.story_mode == config.story_mode:
+        return None
+    return (
+        f"story_mode changed from {chronicle.story_mode} (chronicle.yaml) to "
+        f"{config.story_mode} (project.yaml). The chronicle depends on the mode: run "
+        "mb-generate with --redo-from 1 to make the story again in the new mode, or set "
+        "story_mode back."
+    )
+
+
+def generation_blockers(
+    progress: GenerationProgress | None, chronicle: Chronicle | None, config: ProjectConfig
+) -> list[str]:
+    """Why the next mb-generate run would stop before any AI call: a changed story mode, or
+    models or prompts that differ from the last part. Empty when nothing blocks. For the
+    Project Manager's status (design §17.1); the generator raises on the same checks."""
+    reasons = []
+    mode = mode_change(chronicle, config)
+    if mode is not None:
+        reasons.append(mode)
+    changes = settings_changes(progress, config) if progress is not None else []
+    if changes:
+        reasons.append("the settings differ from the last part (" + "; ".join(changes) + ")")
+    return reasons
+
+
+def _check_settings(progress: GenerationProgress, config: ProjectConfig, allow: bool) -> None:
+    """Refuse to continue with a model or prompt other than the one the last part used."""
+    changed = [] if allow else settings_changes(progress, config)
     if changed:
         raise GenerationError(
             "the settings differ from the last part ("
@@ -286,13 +322,9 @@ def _check_settings(progress: GenerationProgress, config: ProjectConfig, allow: 
 
 def _check_mode(chronicle: Chronicle | None, config: ProjectConfig) -> None:
     """The chronicle depends on the story mode (MC-2); a changed mode means regenerating."""
-    if chronicle is not None and chronicle.story_mode != config.story_mode:
-        raise GenerationError(
-            f"story_mode changed from {chronicle.story_mode} (chronicle.yaml) to "
-            f"{config.story_mode} (project.yaml). The chronicle depends on the mode: run "
-            "mb-generate with --redo-from 1 to make the story again in the new mode, or set "
-            "story_mode back."
-        )
+    message = mode_change(chronicle, config)
+    if message is not None:
+        raise GenerationError(message)
 
 
 def _announce_complete(progress: GenerationProgress, chronicle: Chronicle | None) -> None:

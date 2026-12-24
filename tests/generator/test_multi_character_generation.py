@@ -191,3 +191,29 @@ def test_regenerate_label_redoes_one_part_per_run_then_continues(story_dir, make
     assert result.parts_run == 1
     assert len(_progress(story_dir).parts) == 3
     assert (story_dir / "project.yaml").read_text(encoding="utf-8") == project_text
+
+
+def test_a_disabled_character_gets_no_new_entries(story_dir, make_runner):
+    """Checks MC-35: a disabled character is treated as not listed by the generator: no entries,
+    and the knows_at_start entries about it are ignored.
+
+    Setup: MM with della, jim and sofronie; sofronie is disabled; stage 3 also returns a post for
+    her, and della's knows_at_start names her.
+    Expected: no sofronie entry; nobody knows or follows sofronie; the part's characters are
+    della and jim.
+    If it fails: pipeline._load_config() lost its enabled_only() call.
+    """
+    _make_mm(story_dir)
+
+    def add_sofronie(data):
+        data["characters"][0]["knows_at_start"]["sofronie"] = "the wig seller"
+        data["characters"].append(_character("sofronie", "C", enabled=False))
+
+    _edit_project(story_dir, add_sofronie)
+    _run(story_dir, make_runner(_mm_payloads(characters=("della", "jim", "sofronie"))))
+
+    assert {e.character for e in _chronicle(story_dir).entries} == {"della", "jim"}
+    progress = _progress(story_dir)
+    assert "sofronie" not in progress.knowledge.get("della", {})
+    assert all("sofronie" not in followed for followed in progress.following.values())
+    assert progress.parts[0].characters == ["della", "jim"]

@@ -1,7 +1,17 @@
 from datetime import datetime, timedelta, timezone
 
 from microblogger.blogger.ledger import LedgerFile
-from microblogger.blogger.scheduler import due_time, effective_origin, held_back, next_entry
+from microblogger.blogger.scheduler import (
+    catch_up_end,
+    catch_up_wait,
+    due_time,
+    effective_origin,
+    held_back,
+    is_missed,
+    last_published_at,
+    missed_entries,
+    next_entry,
+)
 from microblogger.common.models import Chronicle, ChronicleEntry
 
 ORIGIN = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
@@ -49,7 +59,7 @@ def test_due_time_adds_the_entry_offset_to_the_effective_origin():
 
 
 def test_effective_origin_adds_the_time_adjustment():
-    """Checks that accumulated lateness moves the origin later (BL-30).
+    """Checks that the ledger's fixed shift moves the origin later (BL-30).
 
     Expected: origin + 90 s gives the effective origin.
     If it fails: effective_origin() ignores time_adjustment.
@@ -57,28 +67,52 @@ def test_effective_origin_adds_the_time_adjustment():
     assert effective_origin(ORIGIN, timedelta(seconds=90)) == ORIGIN + timedelta(seconds=90)
 
 
-def test_worked_example_from_design_6_3(tmp_path):
-    """Reproduces the worked example in the design (section 6.3) for the catch-up rule.
+def test_missed_means_due_longer_ago_than_catch_up_after():
+    """Checks the definition of a missed entry (BL-32): due more than catch_up_after ago.
 
-    Origin 08:00, entries at 0s and 12h. The first post goes out 12 s late, so the second post
-    is due at 20:00:12, not 20:00:00.
-    If it fails: the lateness is not carried into the next due time, which would make the
-    schedule drift from the design.
+    Expected: 31 minutes late is missed with catch_up_after 30m; exactly 30 minutes is not.
+    If it fails: is_missed() compares in the wrong direction or includes the limit.
     """
-    chronicle = _chronicle("0s", "12h")
+    limit = timedelta(minutes=30)
+    assert is_missed(ORIGIN, ORIGIN + timedelta(minutes=31), limit)
+    assert not is_missed(ORIGIN, ORIGIN + timedelta(minutes=30), limit)
+
+
+def test_catch_up_waits_for_the_spacing_after_the_last_publish(tmp_path):
+    """Checks the spacing of the catch-up (BL-32): a missed entry may go out when
+    catch_up_spacing has passed since the latest publish, or at once before the first publish.
+
+    Expected: no wait without a publish; wait until 08:10 after a publish at 08:00 with 10m;
+    no wait at 08:10.
+    If it fails: catch_up_wait() or last_published_at() reads the ledger wrongly.
+    """
     ledger = _ledger(tmp_path, {})
+    spacing = timedelta(minutes=10)
+    assert catch_up_wait(ORIGIN, last_published_at(ledger), spacing) is None
+    ledger.mark_published("e-0001", "bluesky", "post", ORIGIN, attempts=1)
+    ready = ORIGIN + spacing
+    assert catch_up_wait(ORIGIN + timedelta(minutes=5), last_published_at(ledger), spacing) == ready
+    assert catch_up_wait(ready, last_published_at(ledger), spacing) is None
 
-    first = next_entry(chronicle.entries, ledger)
-    first_due = due_time(effective_origin(ORIGIN, ledger.time_adjustment), first)
-    actual_publish = ORIGIN + timedelta(seconds=12)
-    ledger.mark_published(first.entry_id, "bluesky", "post-1", actual_publish, attempts=1)
-    ledger.add_time_adjustment(actual_publish - first_due)
 
-    second = next_entry(chronicle.entries, ledger)
-    second_due = due_time(effective_origin(ORIGIN, ledger.time_adjustment), second)
+def test_worked_example_from_design_18_2(tmp_path):
+    """Reproduces the example of design §18.2: origin 08:00, entries every 2 h, the app closed
+    from 09:00 to 15:00.
 
-    assert ledger.time_adjustment == timedelta(seconds=12)
-    assert second_due == datetime(2026, 12, 10, 20, 0, 12, tzinfo=timezone.utc)
+    Expected: at 15:00 the entries due at 10:00, 12:00 and 14:00 are missed (not the one at
+    16:00); with a 10-minute check interval and spacing, the catch-up ends at 15:20; with a
+    7-minute interval the step is 14 minutes, so it ends at 15:28.
+    If it fails: missed_entries() or catch_up_end() no longer follows the design.
+    """
+    chronicle = _chronicle("0s", "2h", "4h", "6h", "8h")
+    ledger = _ledger(tmp_path, {"e-0001": "published"})
+    now = ORIGIN + timedelta(hours=7)
+    missed = missed_entries(chronicle.entries, ledger, ORIGIN, now, timedelta(minutes=30))
+    assert [e.entry_id for e in missed] == ["e-0002", "e-0003", "e-0004"]
+    ten = timedelta(minutes=10)
+    assert catch_up_end(now, len(missed), ten, ten) == now + timedelta(minutes=20)
+    assert catch_up_end(now, len(missed), ten, timedelta(minutes=7)) == now + timedelta(minutes=28)
+    assert catch_up_end(now, 0, ten, ten) is None
 
 
 def test_next_entry_is_the_first_unpublished_one_in_chronicle_order(tmp_path):

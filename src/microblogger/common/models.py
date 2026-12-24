@@ -136,6 +136,9 @@ class CharacterConfig(BaseModel):
     regenerate: str | None = None
     # What this character knows before the source begins: other character id -> relationship.
     knows_at_start: dict[str, str] = Field(default_factory=dict)
+    # False: the character is treated as not listed (MC-35), except by the delete run, which
+    # also deletes its earlier posts. Its settings stay in the file.
+    enabled: bool = True
 
     @field_validator("id")
     @classmethod
@@ -181,6 +184,9 @@ class ScheduleInfo(BaseModel):
         if self.frequency is None and self.max_posts_per_calendar_day is None:
             raise ValueError("at least one of frequency or max_posts_per_calendar_day is required")
         return self
+
+
+LANGUAGE_SOURCE = "source"  # content.language: write in the language of the source (SG-27)
 
 
 class ContentInfo(BaseModel):
@@ -297,6 +303,12 @@ class Chronicle(_ContractV2):
                 return character.name
         return character_id
 
+    def suggested_check_interval(self) -> int | None:
+        """generator.suggested_check_interval in minutes (SG-28), or None for a chronicle made
+        before revision 5 or a hand-edited invalid value."""
+        value = (self.generator or {}).get("suggested_check_interval")
+        return value if isinstance(value, int) and value > 0 else None
+
     def regenerated_labels(self) -> dict[str, str]:
         """The last regenerate label used for each character (generator.regenerated, MC-21)."""
         labels = (self.generator or {}).get("regenerated") or {}
@@ -383,9 +395,24 @@ def _check_targets(entries: list[ChronicleEntry]) -> None:
 # --- Project Configuration, publishing part (project.yaml) --------------------------------
 
 
+DEFAULT_CATCH_UP_AFTER = timedelta(minutes=30)
+DEFAULT_CATCH_UP_SPACING = timedelta(minutes=10)
+
+
 class PublishingConfig(BaseModel):
     origin: AwareDatetime | None = None
     dry_run: bool = False
+    # An unpublished entry due longer ago than catch_up_after is missed; missed entries are
+    # published one per catch_up_spacing until the story is on time again (BL-32).
+    catch_up_after: Duration = DEFAULT_CATCH_UP_AFTER
+    catch_up_spacing: Duration = DEFAULT_CATCH_UP_SPACING
+
+    @field_validator("catch_up_after")
+    @classmethod
+    def _catch_up_after_at_least_a_minute(cls, value: timedelta) -> timedelta:
+        if value < timedelta(minutes=1):
+            raise ValueError("publishing.catch_up_after must be at least 1m")
+        return value
 
     @field_validator("origin", mode="before")
     @classmethod
@@ -437,6 +464,19 @@ class ProjectConfig(_ContractV2):
     @property
     def character_ids(self) -> list[str]:
         return [character.id for character in self.characters]
+
+    @property
+    def enabled_characters(self) -> list[CharacterConfig]:
+        return [character for character in self.characters if character.enabled]
+
+    def enabled_only(self) -> "ProjectConfig":
+        """This configuration with the disabled characters left out (MC-35).
+
+        Generation, publishing and the connection test work on this view, so a disabled
+        character is treated exactly like one that is not listed. The delete run uses the full
+        configuration.
+        """
+        return self.model_copy(update={"characters": self.enabled_characters})
 
 
 # --- Publication Ledger (publication-ledger.yaml) ---------------------------------------
@@ -547,7 +587,8 @@ class GenerationProgress(_Contract):
 
 
 class UsageRecord(BaseModel):
-    """Token use of one AI call. estimated_usd is None when the model has no price in the code."""
+    """Token use of one AI call. estimated_usd is None when the model has no price in the price
+    file (ongoing_blog/prices.yaml)."""
 
     timestamp: AwareDatetime
     part: int = Field(ge=1)
@@ -561,3 +602,18 @@ class UsageRecord(BaseModel):
 
 class UsageFile(_Contract):
     records: list[UsageRecord] = Field(default_factory=list)
+
+
+# --- Operator price file (ongoing_blog/prices.yaml, SG-29) --------------------------------
+
+
+class ModelPrice(BaseModel):
+    input_per_million: float = Field(ge=0)
+    output_per_million: float = Field(ge=0)
+
+
+class PriceFile(_Contract):
+    """USD per million tokens, per model. Estimates only; the provider's invoice is the
+    reference. Not committed (ongoing_blog/ is git-ignored)."""
+
+    models: dict[str, ModelPrice] = Field(default_factory=dict)

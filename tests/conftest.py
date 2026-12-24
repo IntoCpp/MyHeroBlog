@@ -170,6 +170,15 @@ def isolated_environment(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_prices(monkeypatch, tmp_path):
+    """No test reads the operator's price file (ongoing_blog/prices.yaml, SG-29). The default
+    path points to a file that does not exist; a test that needs prices writes this path."""
+    path = tmp_path / "ongoing_blog" / "prices.yaml"
+    monkeypatch.setattr("microblogger.generator.usage.PRICE_FILE", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
 def detach_logging():
     """setup_logging attaches handlers and turns off propagation; undo both after each test."""
     yield

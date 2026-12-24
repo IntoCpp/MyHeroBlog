@@ -1,0 +1,129 @@
+# project.yaml: the settings of one story project (template).
+# Copied into a new project folder by the Project Manager ("Create project.yaml from template").
+# The comment lines directly above a key are its help text in the Project Manager's forms.
+# Replace the example values (my-story, ./source.txt, hero) with your own.
+
+# Format of this file. Do not change.
+schema_version: 2
+
+# How the characters map to accounts. SS: one character on one account. SM: several characters
+# share one account, and each post starts with the character's name. MM: one account per
+# character; the characters follow, mention and react to each other.
+story_mode: SS
+
+# The story: its id and title.
+story:
+  # Short id of the story: letters, digits, "-" or "_". It is stored in the chronicle and the
+  # ledger; do not change it after publishing has started.
+  id: "my-story"
+  # The story's title, shown in the Project Manager and given to the AI.
+  title: "My story"
+  # Optional. A sentence about the story, for your own reference.
+  description: ""
+
+# The book the posts are made from.
+source:
+  # The book the story is taken from: a .txt (UTF-8) or .epub file in the project folder.
+  document_path: "./source.txt"
+  # Optional. The story starts at the first occurrence of this text; everything before it
+  # (imprint, preface, table of contents) is left out.
+  start_marker: null
+
+# The characters who blog. One entry per character.
+characters:
+  # Short id of the character: letters, digits, "-" or "_". Do not change it once the character
+  # has entries in the chronicle.
+  - id: hero
+    # The character's name, as it appears in posts.
+    name: "Hero"
+    # Who the character is, in a sentence or two: the AI writes in this voice.
+    identity: "The main character of the story."
+    # Point of view of the posts, for example first_person.
+    perspective: "first_person"
+    # Name of the environment variable (in .env) that holds the account's handle. Never the
+    # handle itself.
+    handle_env: BLUESKY_HANDLE_FOR_HERO
+    # Name of the environment variable (in .env) that holds the account's app password. Never
+    # the password itself.
+    app_password_env: BLUESKY_APP_PASSWORD_FOR_HERO
+    # The server of the account. Keep the default for Bluesky.
+    service_url: "https://bsky.social"
+    # Optional. Change this label (for example v1, then v2) to regenerate this character once,
+    # part by part. Costs money.
+    regenerate: null
+    # Optional. What this character knows before the story begins: other character id and the
+    # relationship, for example "jim: her husband".
+    knows_at_start: {}
+    # false: the character is left out of new parts and its entries are not published, as if
+    # it were not listed. Its settings stay here.
+    enabled: true
+
+# MM only: how often the characters react to each other: low, normal or high.
+interaction_level: normal
+
+# When the characters post, as offsets from the start of the story.
+schedule:
+  # Time zone of allowed_hours, for example Europe/Paris.
+  timezone: "UTC"
+  # Time between two posts of each character, for example 12h or 1d.
+  frequency: "12h"
+  # Optional. At most this many posts per calendar day.
+  max_posts_per_calendar_day: null
+  # Optional. Hours of the day when posts look natural, for example [8, 12, 18]. A hint for the
+  # AI only; publishing does not enforce it.
+  allowed_hours: null
+
+# What the posts look like.
+content:
+  # Language of the posts: "source" (the language of the book) or a language code such as en.
+  language: "source"
+  # How the posts should sound, for example "warm, impulsive, intimate".
+  writing_style: ""
+  # Rules for the AI, one per line, for example "Do not use hashtags."
+  guidelines:
+    - "Do not spoil events beyond the current moment of the story."
+    - "Do not invent facts that are not in the source."
+  # Longest post the platform accepts, in characters.
+  max_post_length: 300
+  # Characters kept free for names and links added at publishing; the AI writes at most
+  # max_post_length minus this.
+  link_buffer: 50
+
+# The AI generation (mb-generate).
+generation:
+  # The AI model of each stage. interactions is used in MM mode only.
+  models:
+    chapter_analysis: "gpt-4o"
+    story_planning: "gpt-4o"
+    blog_generation: "gpt-4o"
+    interactions: "gpt-4o"
+  # Web research by the AI. Not available yet: keep false.
+  allow_research: false
+  # The number of posts the AI is asked to plan for each part.
+  batch_entries: 20
+  # Size of one part of the book, in characters; one mb-generate run writes one part.
+  batch_source_chars: 20000
+
+# The publishing platform. Only bluesky is supported.
+platform: bluesky
+
+# Publishing (mb-blog): when the story starts, the dry run, and the catch-up after a pause.
+publishing:
+  # When the story starts (time zero), in UTC, for example "2026-12-24T08:00:00Z". Required to
+  # publish; leave it empty (null in this file) until you are ready.
+  origin: null
+  # true: nothing is ever posted. Set to false for a live run.
+  dry_run: true
+  # An entry due longer ago than this is missed (after a pause) and is caught up. At least 1m.
+  catch_up_after: "30m"
+  # During a catch-up, at most one missed entry per this time.
+  catch_up_spacing: "10m"
+
+# true: mb-blog writes debug lines in blogger.log, as with -v.
+verbose: false
+
+# true: when few entries are left to publish, mb-blog generates the next part first. Costs money.
+auto_continue: false
+
+# With auto_continue: generate the next part when fewer entries than this are left to publish.
+continue_when_unpublished_below: 5

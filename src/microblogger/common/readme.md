@@ -6,18 +6,20 @@ Code shared by both utilities: the file contracts, the project loader, mention p
 | --- | --- |
 | `errors.py` | Exception types. Each one maps to exit code 1; argparse errors use 2. |
 | `durations.py` | Parses `0s`, `12h`, `1d` and other duration strings; formats them back. |
-| `models.py` | Pydantic models for the Project Configuration (with the characters), Story Chronicle, Publication Ledger, generator cache, progress, and usage files. Rule checks from requirements §7 and §15 live here. |
-| `project.py` | `load_project`: the one reader of `project.yaml`, used by every tool. Refuses the revision-3 format with a hint, then checks the rules that span the file (`check_project`: unique ids, story mode against the characters). `missing_credentials`: the account variables that are not set. |
+| `models.py` | Pydantic models for the Project Configuration (with the characters), Story Chronicle, Publication Ledger, generator cache, progress, and usage files. Rule checks from requirements §7 and §15 live here. Revision 5: `CharacterConfig.enabled` with `ProjectConfig.enabled_only()` (a copy without the disabled characters), `publishing.catch_up_after` / `catch_up_spacing`, `content.language: source`, `Chronicle.suggested_check_interval`, and the price file models `ModelPrice` / `PriceFile`. |
+| `project.py` | `load_project`: the one reader of `project.yaml`, used by every tool. `parse_project(text)` does the same checks on text (used by the comment-keeping writer). Refuses the revision-3 format with a hint, then checks the rules that span the file (`check_project`: unique ids over every character, story mode against the enabled characters). `missing_credentials`: the account variables that are not set. |
 | `mentions.py` | The `@{id}` placeholder pattern and helpers: the ids a text mentions, replace placeholders, keep only allowed ones. |
-| `files.py` | `load_yaml` (validates and names the field on error), `save_yaml_atomic` (temp file plus replace), `resolve_project_paths`. |
+| `files.py` | `load_yaml` (validates and names the field on error), `save_yaml_atomic` (temp file plus replace), `resolve_project_paths`, and the lower-level `read_text`, `parse_yaml`, `validate_data`, `write_text_atomic` (keeps the newlines it is given). |
+| `project_writer.py` | `save_project(path, changes)`: changes `project.yaml` and keeps its comments, quoting, key order and line endings (ruamel.yaml round trip, design §18.5). The result is checked with `parse_project` before the atomic write; `REMOVE` deletes a key. `render_project` returns the text that would be written. |
+| `lock.py` | `ProjectLock`: the project lock `.microblogger.lock` (JSON: process id, time taken), created with `O_EXCL`. A lock whose process is gone, or older than the last boot, is stale and taken over. Used by `blogger/step.py` and the GUI (design §18.9). |
 | `source.py` | `read_source`: plain text (UTF-8) or EPUB (reading order, markup removed). |
-| `logging_setup.py` | `setup_logging` (console and file), `log_verbose` (debug lines, shown only with `-v`), and the redaction filter. |
+| `logging_setup.py` | `setup_logging` (console and file), `close_logging`, `log_verbose` (debug lines, shown only with `-v`), and the redaction filter. |
 | `env.py` | `load_dotenv_file`: loads `.env`; variables already in the environment win. `secret_values`: values of secret-like variables, for log masking. |
 | `clock.py` | `utc_now`: the only place that reads the clock for the utilities. Tests pass a fixed clock instead. |
 
 Tests for this package are in `tests/common/`.
 
-Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 so that both utilities share them. Revision 4 (multi-character blogging) merged the Generation Request into `ProjectConfig` and added `project.py` and `mentions.py` (design §16).
+Status: Phase 1 complete. `clock.py` and `secret_values` were added in Phase 3 so that both utilities share them. Revision 4 (multi-character blogging) merged the Generation Request into `ProjectConfig` and added `project.py` and `mentions.py` (design §16). Revision 5 added `project_writer.py`, `lock.py`, disabled characters, the catch-up settings and the price file models (design §18).
 
 ---
 

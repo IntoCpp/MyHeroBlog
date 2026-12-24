@@ -20,7 +20,12 @@ from pydantic import BaseModel
 from microblogger.common.durations import format_duration
 from microblogger.common.files import part_cache_path
 from microblogger.common.logging_setup import LOGGER_NAME, log_verbose
-from microblogger.common.models import ChronicleEntry, ProjectConfig, UsageRecord
+from microblogger.common.models import (
+    LANGUAGE_SOURCE,
+    ChronicleEntry,
+    ProjectConfig,
+    UsageRecord,
+)
 from microblogger.generator.agent_runner import StageRunner
 from microblogger.generator.cache import load_cache, write_cache
 from microblogger.generator.chronicle_builder import Draft
@@ -107,7 +112,7 @@ def _project_lines(ctx: PartContext) -> list[str]:
             for c in config.characters
         ],
         f"Write posts for: {', '.join(ctx.writers)}",
-        f"Language: {content.language}",
+        _language_line(content.language),
         f"Writing style: {content.writing_style or _NOT_SET}",
         f"Maximum post length: {content.generation_length} characters "
         f"(the platform limit is {content.max_post_length}; {content.link_buffer} are kept for "
@@ -129,6 +134,17 @@ def _project_lines(ctx: PartContext) -> list[str]:
         f"- Timezone: {schedule.timezone}",
     ]
     return lines
+
+
+def _language_line(language: str) -> str:
+    """The language rule of every stage (SG-27). With "source", the model is told to write in the
+    language of the source text; the code does not check it."""
+    if language == LANGUAGE_SOURCE:
+        return (
+            "Language: write every post and every reaction in the language of the source text "
+            "(the language the part below is written in)."
+        )
+    return f"Language: {language}"
 
 
 def _secret_rule(config: ProjectConfig) -> list[str]:

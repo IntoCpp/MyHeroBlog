@@ -6,12 +6,21 @@ The loops take their clock and sleep function as parameters, so tests never wait
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from microblogger.blogger.accounts import Accounts
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.render import render
-from microblogger.blogger.scheduler import due_time, effective_origin, held_back, next_entry
+from microblogger.blogger.scheduler import (
+    catch_up_wait,
+    due_time,
+    effective_origin,
+    held_back,
+    is_missed,
+    last_published_at,
+    missed_entries,
+    next_entry,
+)
 from microblogger.blogger.selection import describe, publishable
 from microblogger.common.clock import utc_now
 from microblogger.common.durations import format_duration
@@ -149,6 +158,10 @@ def run_publish(
 ) -> int:
     """Publish every due entry, in order, and stop at the first problem.
 
+    A missed entry (due longer ago than catch_up_after) is published only when catch_up_spacing
+    has passed since the last publish, and the run stops after it; the next run continues the
+    catch-up (BL-32). Lateness never moves the schedule (BL-30).
+
     Returns EXIT_OK when nothing is due or everything is published, and EXIT_FAILED when an
     entry fails (BL-17, ERR-4). The ledger is saved after each entry outcome.
     """
@@ -189,6 +202,19 @@ def run_publish(
             )
             return EXIT_OK
         log_verbose(f"entry {entry.entry_id}: due {due.isoformat()}, now {current.isoformat()}")
+        missed = is_missed(due, current, config.publishing.catch_up_after)
+        if missed:
+            ready = catch_up_wait(
+                current, last_published_at(ledger), config.publishing.catch_up_spacing
+            )
+            if ready is not None:
+                log.info(
+                    "entry %s is missed; catching up, next publish at %s",
+                    entry.entry_id,
+                    ready.isoformat(),
+                    extra=QUIET,
+                )
+                return EXIT_OK
 
         result, attempts = publish_with_retry(publisher.action(entry), sleep)
         if result.ok:
@@ -202,15 +228,29 @@ def run_publish(
                 cid=result.cid,
                 character=entry.character,
             )
-            ledger.add_time_adjustment(published_at - due)
             ledger.save()
             log.info(
-                "published %s (%s) at %s; time adjustment is now %s",
-                entry.entry_id,
-                describe(entry),
-                published_at.isoformat(),
-                format_duration(ledger.time_adjustment),
+                "published %s (%s) at %s", entry.entry_id, describe(entry), published_at.isoformat()
             )
+            if missed:
+                left = len(
+                    missed_entries(
+                        entries,
+                        ledger,
+                        effective_origin(origin, ledger.time_adjustment),
+                        published_at,
+                        config.publishing.catch_up_after,
+                    )
+                )
+                log.info(
+                    "catching up: %s was missed (due %s); %d missed entr%s left, one per %s",
+                    entry.entry_id,
+                    due.isoformat(),
+                    left,
+                    "y" if left == 1 else "ies",
+                    format_duration(config.publishing.catch_up_spacing),
+                )
+                return EXIT_OK
             continue
 
         message = f"{result.error_code}: {result.error_message}"
@@ -231,6 +271,41 @@ def run_publish(
                 entry.entry_id,
             )
         return EXIT_FAILED
+
+
+def run_shift(
+    chronicle: Chronicle,
+    ledger: LedgerFile,
+    origin: datetime,
+    config: ProjectConfig,
+    now: Callable[[], datetime] = utc_now,
+) -> int:
+    """--shift-missed: move the rest of the story by the lateness of the first missed entry,
+    once, instead of catching up (BL-33). Publishes nothing. Changes nothing when no entry is
+    missed."""
+    entries = publishable(chronicle, config)
+    current = now()
+    start = effective_origin(origin, ledger.time_adjustment)
+    missed = missed_entries(entries, ledger, start, current, config.publishing.catch_up_after)
+    if not missed:
+        log.info("no entry is missed; the story is on time and nothing is shifted")
+        return EXIT_OK
+    first = missed[0]
+    shift = current - due_time(start, first)
+    # Whole seconds, so the ledger stores a plain duration string.
+    shift = timedelta(seconds=int(shift.total_seconds()))
+    ledger.add_time_adjustment(shift)
+    ledger.save()
+    log.info(
+        "story shifted by %s (%d missed entries); the time adjustment is now %s and %s is due "
+        "at %s",
+        format_duration(shift),
+        len(missed),
+        format_duration(ledger.time_adjustment),
+        first.entry_id,
+        due_time(effective_origin(origin, ledger.time_adjustment), first).isoformat(),
+    )
+    return EXIT_OK
 
 
 def _did_in_uri(uri: str) -> str:

@@ -103,11 +103,12 @@ class LedgerFile:
         """Entries that still have a post on the platform, in ledger order."""
         return [entry_id for entry_id in self.ledger.entries if needs_deletion(self.get(entry_id))]
 
-    def add_time_adjustment(self, lateness: timedelta) -> None:
-        """Add the lateness of one late publish (BL-30). Negative lateness means a clock problem."""
-        if lateness < timedelta(0):
-            raise ValueError("lateness cannot be negative; check the clock")
-        self.ledger.time_adjustment += lateness
+    def add_time_adjustment(self, shift: timedelta) -> None:
+        """Move the rest of the story later by shift (--shift-missed, BL-33). A publish never
+        calls this (BL-30). A negative shift means a clock problem."""
+        if shift < timedelta(0):
+            raise ValueError("a time shift cannot be negative; check the clock")
+        self.ledger.time_adjustment += shift
 
     def reset(self) -> None:
         """Restore a first-run state (BL-27). Entries are kept, their outcomes are cleared."""

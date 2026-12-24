@@ -11,11 +11,14 @@ dependencies = [
     "pyyaml",
     "ebooklib",
     "python-dotenv",
+    "ruamel-yaml>=0.19.1",
+    "nicegui>=4.2.0",
 ]
 
 [project.scripts]
 mb-generate = "microblogger.generator.cli:main"
 mb-blog = "microblogger.blogger.cli:main"
+mb-gui = "microblogger.gui.app:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -42,7 +42,8 @@ def test_help_lists_every_option(capsys):
 
     out = capsys.readouterr().out
     assert excinfo.value.code == 0
-    for option in ("--dry-run", "--testconn", "--reset-ledger", "--yes", "--verbose"):
+    for option in ("--dry-run", "--testconn", "--reset-ledger", "--shift-missed", "--yes",
+                   "--verbose", "--delete-posts"):
         assert option in out
 
 
@@ -590,3 +591,25 @@ def test_run_that_publishes_writes_the_header_first(project_dir, make_publisher)
     text = _log(project_dir)
     assert text.count("mb-blog started") == 1
     assert text.index("mb-blog started") < text.index("published e-0001")
+
+
+def test_shift_missed_needs_no_credentials_and_is_refused_in_dry_run(project_dir, no_credentials):
+    """Checks CLI-9 and BL-33 through mb-blog: --shift-missed runs without credentials (it posts
+    nothing) and shifts the story when entries are missed; it is refused in a dry run.
+
+    Setup: origin in 2020, so every entry is missed; the account variables are unset.
+    Expected: dry run: exit 1 and no ledger; real run: exit 0, a ledger with a time adjustment
+    above 0s, and no post.
+    If it fails: _shift() (blogger/cli.py) checks credentials, or runs in a dry run.
+    """
+    (project_dir / "publication-ledger.yaml").unlink(missing_ok=True)
+    _set_project(project_dir, dry_run=True, origin=ORIGIN_PAST)
+    assert main([str(project_dir), "--shift-missed"]) == 1
+    assert not (project_dir / "publication-ledger.yaml").exists()
+
+    _set_project(project_dir, dry_run=False)
+    assert main([str(project_dir), "--shift-missed"]) == 0
+    saved = load_yaml(project_dir / "publication-ledger.yaml", Ledger)
+    assert saved.time_adjustment.total_seconds() > 0
+    assert not saved.entries
+    assert "story shifted by" in _log(project_dir)

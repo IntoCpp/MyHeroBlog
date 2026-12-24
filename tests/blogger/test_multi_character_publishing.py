@@ -326,3 +326,104 @@ def test_delete_removes_story_reactions_and_keeps_other_follows(tmp_path):
     assert [r.uri for r in jim.records["like"]] == ["at://like/2"]
     assert jim.records["repost"] == []
     assert [r.uri for r in jim.records["follow"]] == ["at://follow/2"]
+
+
+# --- disabled character (MC-35, MC-7) -------------------------------------------------------
+
+
+def _with_disabled_jim(mode="MM"):
+    jim_account = "shared" if mode == "SM" else None
+    characters = [
+        character_data("della", account=jim_account),
+        character_data("jim", account=jim_account, enabled=False),
+        character_data("sofronie", account=jim_account),
+    ]
+    return _config(mode, characters)
+
+
+def test_story_mode_rules_count_only_enabled_characters():
+    """Checks MC-35 with MC-1: a disabled character does not count for the story mode.
+
+    Setup: MM with della enabled and jim disabled.
+    Expected: ConfigError "at least two characters", naming the disabled character; with a third
+    enabled character the check passes. A duplicate id is still refused when one is disabled.
+    If it fails: check_project() counts disabled characters, so MM could run with one account.
+    """
+    config = _config("MM", [character_data("della"), character_data("jim", enabled=False)])
+    with pytest.raises(ConfigError, match=r"at least two characters \(1 disabled"):
+        check_project(config)
+    check_project(_with_disabled_jim())
+    duplicate = _config("MM", [character_data("della"), character_data("jim"),
+                               character_data("jim", account="other", enabled=False)])
+    with pytest.raises(ConfigError, match="listed twice"):
+        check_project(duplicate)
+
+
+def test_disabled_character_is_published_like_an_unlisted_one():
+    """Checks MC-35 with MC-24: the entries of a disabled character, and the reactions that
+    involve it, are not published; its placeholders render as the plain name.
+
+    Expected: only e-1 and e-5 are publishable once jim is disabled (sofronie is a third
+    character with no entries); "@{jim}" renders as "Jim" with no mention link.
+    If it fails: the publish path does not use config.enabled_only(), and a disabled
+    character's account would still post.
+    """
+    config = _with_disabled_jim().enabled_only()
+    chronicle = _chronicle(_reactions())
+    assert [e.entry_id for e in publishable(chronicle, config)] == ["e-1"]
+    post = _chronicle([_entry("e-1", "della", "0s", text="Thinking of @{jim}.")])
+    rendered = render(post.entries[0], post, config, {"della": "d.test", "jim": "j.test"})
+    assert rendered.text == "Thinking of Jim." and rendered.mentions == []
+
+
+def test_disabled_character_needs_credentials_only_for_deletion():
+    """Checks MC-7 with MC-35: a disabled character's account variables are not needed for a
+    publish run or a connection test, but are needed for a deletion (its earlier posts).
+
+    Expected: the enabled-only view misses nothing; the full configuration names jim's two
+    variables.
+    If it fails: missing_credentials() is called with the wrong configuration.
+    """
+    from microblogger.common.project import missing_credentials
+
+    config = _with_disabled_jim()
+    env = {"MB_DELLA_HANDLE": "d", "MB_DELLA_PASSWORD": "p",
+           "MB_SOFRONIE_HANDLE": "s", "MB_SOFRONIE_PASSWORD": "p"}
+    assert missing_credentials(config.enabled_only(), env) == []
+    assert missing_credentials(config, env) == ["MB_JIM_HANDLE", "MB_JIM_PASSWORD"]
+
+
+def test_cli_skips_a_disabled_character_but_delete_still_needs_it(project_dir, monkeypatch):
+    """Checks MC-35 through mb-blog: --testconn checks only the enabled characters; --delete-posts
+    refuses to run while a disabled character's credentials are missing.
+
+    Setup: the sample project in MM mode with jim (TES_B) disabled and the TES_B variables unset.
+    Expected: --testconn exits 0 with della's account only; --delete-posts exits 1 and names
+    BLUESKY_HANDLE_FOR_TES_B.
+    If it fails: blogger/cli.py lost the enabled_only() call in _testconn, or _delete uses it.
+    """
+    import yaml
+
+    from microblogger.blogger.cli import main
+
+    path = project_dir / "project.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    jim = dict(data["characters"][0], id="jim", name="Jim", enabled=False,
+               handle_env="BLUESKY_HANDLE_FOR_TES_B",
+               app_password_env="BLUESKY_APP_PASSWORD_FOR_TES_B")
+    sofronie = dict(data["characters"][0], id="sofronie", name="Sofronie",
+                    handle_env="MB_SOFRONIE_HANDLE", app_password_env="MB_SOFRONIE_PASSWORD")
+    data["story_mode"] = "MM"
+    data["characters"] += [jim, sofronie]
+    data["publishing"]["dry_run"] = False
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    monkeypatch.delenv("BLUESKY_HANDLE_FOR_TES_B")
+    monkeypatch.delenv("BLUESKY_APP_PASSWORD_FOR_TES_B")
+    monkeypatch.setenv("MB_SOFRONIE_HANDLE", "s.test")
+    monkeypatch.setenv("MB_SOFRONIE_PASSWORD", "fake")
+
+    assert main([str(project_dir), "--testconn"], publisher=FakePublisher()) == 0
+    log = (project_dir / "blogger.log").read_text(encoding="utf-8")
+    assert "account of della" in log and "jim" not in log.split("connection test")[-1]
+    assert main([str(project_dir), "--delete-posts", "--yes"], publisher=FakePublisher()) == 1
+    assert "BLUESKY_HANDLE_FOR_TES_B" in (project_dir / "blogger.log").read_text(encoding="utf-8")

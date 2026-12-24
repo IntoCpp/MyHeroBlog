@@ -3,13 +3,32 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
+import pytest
+
 from microblogger.common.files import load_yaml
 from microblogger.common.models import UsageFile
 from microblogger.generator.pipeline import run_generator
-from microblogger.generator.usage import append_usage, estimate_usd, make_record, totals
+from microblogger.generator.usage import (
+    append_usage,
+    estimate_usd,
+    load_prices,
+    make_record,
+    totals,
+)
 
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
 ONE_CALL = {"requests": 1, "input_tokens": 1000, "output_tokens": 100}
+
+
+GPT_4O = "schema_version: 1\nmodels:\n  gpt-4o: { input_per_million: 2.50, output_per_million: 10.00 }\n"
+
+
+@pytest.fixture
+def prices(isolated_prices):
+    """A price file with gpt-4o at the default path of the tests."""
+    isolated_prices.parent.mkdir(parents=True, exist_ok=True)
+    isolated_prices.write_text(GPT_4O, encoding="utf-8")
+    return isolated_prices
 
 
 class UsageRunner:
@@ -23,26 +42,41 @@ class UsageRunner:
         return replace(result, usage=dict(ONE_CALL))
 
 
-def test_estimate_uses_the_price_of_the_model():
-    """Checks the estimate for gpt-4o: 2.50 USD per million input tokens, 10.00 per million output.
+def test_estimate_uses_the_price_of_the_model(prices):
+    """Checks the estimate with the price file (SG-29): gpt-4o at 2.50 USD per million input
+    tokens, 10.00 per million output.
 
     Expected: 1000 input and 100 output tokens cost 0.0035 USD.
     If it fails: the price table or the arithmetic is wrong, and the operator's reconciliation
     would not match.
     """
-    assert estimate_usd("gpt-4o", 1000, 100) == 0.0035
+    assert estimate_usd("gpt-4o", 1000, 100, load_prices()) == 0.0035
 
 
-def test_model_without_a_price_has_no_estimate():
-    """Checks that a model missing from the price table gives no estimate instead of a wrong one.
+def test_model_without_a_price_has_no_estimate(prices):
+    """Checks that a model missing from the price file gives no estimate instead of a wrong one.
 
     Expected: None, so the run still works and the log says the estimate is unknown.
     If it fails: an unknown model would be priced at a guess.
     """
-    assert estimate_usd("some-new-model", 1000, 100) is None
+    assert estimate_usd("some-new-model", 1000, 100, load_prices()) is None
 
 
-def test_run_records_one_usage_line_per_ai_call(story_dir, fake_runner):
+def test_missing_or_invalid_price_file_gives_no_estimate(isolated_prices, caplog):
+    """Checks SG-29: without a price file, or with an invalid one, there is no estimate and no
+    error; an invalid file is reported with a warning.
+
+    If it fails: a broken price file would stop mb-generate, which must never happen for an
+    estimate.
+    """
+    assert load_prices() == {}
+    isolated_prices.parent.mkdir(parents=True, exist_ok=True)
+    isolated_prices.write_text("schema_version: 1\nmodels: [1, 2]\n", encoding="utf-8")
+    assert load_prices() == {}
+    assert "price file ignored" in caplog.text
+
+
+def test_run_records_one_usage_line_per_ai_call(story_dir, fake_runner, prices):
     """Checks that every AI call of a run is written to generation-usage.yaml.
 
     Setup: a one-part story, three AI calls. Expected: three records, one per stage, with the
@@ -73,7 +107,7 @@ def test_cached_stages_add_no_usage_line(story_dir, make_runner):
     assert not (story_dir / "generation-usage.yaml").exists()
 
 
-def test_totals_add_the_calls_and_mark_an_unknown_estimate():
+def test_totals_add_the_calls_and_mark_an_unknown_estimate(prices):
     """Checks the end-of-run totals.
 
     Expected: requests, tokens and cost are summed; one call without a price makes the total cost

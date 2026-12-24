@@ -8,14 +8,16 @@ This readme is the summary for the folder. The design details are in the section
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--delete-posts --yes`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, loads `project.yaml` with `common/project.py`, sets up logging (deferred header in publish mode), maps errors to exit codes. |
+| `cli.py` | Command line (`mb-blog`): modes `publish`, `--dry-run`, `--shift-missed`, `--delete-posts --yes`, `--reset-ledger --yes`, and `--testconn`. Checks argument rules, loads `.env`, loads `project.yaml` with `common/project.py`, sets up logging (deferred header in publish mode), maps errors to exit codes. |
 | `config.py` | `require_origin`: checked only for a publish run, because a dry run does not need a start time. |
 | `accounts.py` | `Accounts`: character id → publisher and → handle. `build_accounts` makes one publisher per account (characters that share an account share it); `require_all_credentials` names every missing variable of every listed character (publish run, `--testconn`, `--delete-posts`). |
 | `selection.py` | `publishable(chronicle, config)`: the entries this project publishes (character listed; posts only outside MM; a reaction needs a publishable target and a listed target character). `describe(entry)` for log lines. Pure. |
 | `render.py` | `render(entry, chronicle, config, handles)`: the published text. SM prefix `Name: `; `@{id}` → `Name (@handle)` with a mention link in MM, plain name otherwise; on overflow links are removed from the end, then the text is cut with `…` (MC-26, MC-27). Pure. |
-| `ledger.py` | `LedgerFile`: loads, creates, and saves `publication-ledger.yaml`. Gives each entry's state (unpublished when absent), records outcomes, adds lateness to the time adjustment, and resets. Refuses a ledger for another story. |
-| `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`, `held_back`. No I/O. |
-| `runner.py` | `run_publish` (the publish loop), `EntryPublisher` (the platform call for each kind of entry), `publish_with_retry` (3 attempts, waits of 5 s and 15 s, injected sleep), `run_delete` (`--delete-posts`), and `run_dry` (lists every entry in order). |
+| `ledger.py` | `LedgerFile`: loads, creates, and saves `publication-ledger.yaml`. Gives each entry's state (unpublished when absent), records outcomes, adds a manual shift to the time adjustment (`--shift-missed`), and resets. Refuses a ledger for another story. |
+| `scheduler.py` | Pure functions: `effective_origin`, `due_time`, `next_entry`, `held_back`, and the catch-up helpers `is_missed`, `last_published_at`, `catch_up_wait`, `missed_entries`, `catch_up_end`. No I/O. |
+| `runner.py` | `run_publish` (the publish loop), `EntryPublisher` (the platform call for each kind of entry), `publish_with_retry` (3 attempts, waits of 5 s and 15 s, injected sleep), `run_delete` (`--delete-posts`), `run_dry` (lists every entry in order), and `run_shift` (`--shift-missed`). |
+| `step.py` | `run_step`: one publish step for the GUI and the script (design §18.9). Takes the project lock (`common/lock.py`), runs one `mb-blog` run, and auto-continues when needed. Returns a `StepResult` (busy, blocked, done, error, next_entry, nothing_due); `python -m microblogger.blogger.step PROJECT_DIR --json` prints it as the last line. |
+| `__main__.py` | Makes `python -m microblogger.blogger` run `mb-blog`. |
 
 ## How they interact
 
@@ -35,7 +37,9 @@ cli.main
               EntryPublisher.action(entry)    -> render, then publish / like / repost /
                                                  follow / unfollow on the character's account
               runner.publish_with_retry
-              ok:     mark_published (post id, CID, character), add_time_adjustment, save
+              missed (due < now - catch_up_after)? -> published only when catch_up_spacing has
+                                                 passed since the last publish; run stops after it
+              ok:     mark_published (post id, CID, character), save
               failed: mark_failed, save; exit 1 (BL-17)
   -> _publish (dry run)
        runner.run_dry -> DryRunPublisher.preview for every publishable entry; no waiting, no writes
@@ -50,7 +54,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 ## Behaviour
 
-- **No burst (BL-30).** Each publish adds its lateness to the time adjustment, and the next entry is checked again against the new effective origin. One run never posts entries the schedule has not reached.
+- **Catch-up (BL-30, BL-32).** A late publish does not move the schedule. An entry due more than `catch_up_after` (default 30m) ago is missed: missed entries are published one per `catch_up_spacing` (default 10m), and a run stops after publishing one. `--shift-missed` moves the rest of the story once by the lateness of the first missed entry (BL-33).
 - **Order and no skipping (BL-6, BL-12).** Entries are posted in chronicle order. A failed entry is retried before anything after it.
 - **Held back (MC-29).** An unpublished entry placed before the last published one (added by a later part or a regeneration) is not published: the run continues after the last published entry, and a verbose line counts the held-back entries. A reset (`--delete-posts --yes`, then `--reset-ledger --yes`) publishes them in order.
 - **Several characters (MC-24 to MC-28).** Only listed characters are published; a removed character's entries stay in the chronicle. Outside MM mode only posts are published. A reply needs its target's post id and CID in the ledger, and its thread root (found by following the reply targets back); a missing target is a permanent failure.
@@ -63,7 +67,7 @@ The runner takes its clock (`now`) and its sleep function as parameters, so test
 
 ## Status
 
-Revision 4 added multi-character publishing (`accounts.py`, `selection.py`, `render.py`, design §16.5). Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `docs/bluesky_how.md` section 6).
+Revision 5 added catch-up, `--shift-missed`, disabled characters (publish and `--testconn` use `enabled_only()`, `--delete-posts` the full configuration) and `step.py`. Revision 4 added multi-character publishing (`accounts.py`, `selection.py`, `render.py`, design §16.5). Phase 3 (fake publisher) is complete. Phase 4 adds the Bluesky publisher (through `publishing/factory.py`), the credential check before a publish run (BL-25), and a real `--testconn` (login and profile read, no post). The one live check, `--testconn` against a real test account, is run by the operator (see `docs/bluesky_how.md` section 6).
 
 ---
 
@@ -115,12 +119,14 @@ loop:
     if entry_due > now:
         if nothing published yet in this run: log "too early; nothing due" -> return 0   (CLI-7)
         else: done (remaining entries are not due; next run continues)
+    if is_missed(entry_due, now, catch_up_after) and catch_up_wait(...) > 0:
+        log "entry X is missed; catching up, next publish at ..." (quiet) -> return 0  (BL-32)
     result = publish_with_retry(publisher, entry.text)                     (§6.4)
     if result.ok:
         published_at = utc_now()
         ledger.mark_published(entry.id, post_id, published_at)
-        ledger.add_time_adjustment(published_at - entry_due)               (BL-30)
         ledger.save()                                                      (BL-7)
+        if the entry was missed: log "catching up ..." -> return 0         (one per spacing)
     else:
         ledger.mark_failed(entry.id, error)
         ledger.save()
@@ -128,13 +134,13 @@ loop:
 report summary; exit 1 if any entry is failed                              (ERR-4)
 ```
 
-The loop re-checks due time before each publish, using the time adjustment written by the previous publish in the same run. One run therefore never publishes a burst of entries the schedule has not yet reached (BL-30). Entries are never skipped (BL-12).
+The loop re-checks due time before each publish. A late publish does not change `time_adjustment` (BL-30); a run stops after a missed entry, so missed entries never come out in a burst (BL-32). Entries are never skipped (BL-12).
 
 The ledger is saved after each entry, so a crash loses at most the in-flight post. The "duplicate after crash" case is accepted (BL-16, decision 15).
 
 ### 6.3 Scheduler (`blogger/scheduler.py`)
 
-**Approved change (revision 5, not built yet):** a late publish will no longer add its lateness to `time_adjustment`; missed entries will be caught up one per `catch_up_spacing`, and `--shift-missed` will move the story once on request. See `docs/design.md` §18.1–§18.3. This section describes the code as it is until that change is built.
+Catch-up and `--shift-missed` follow `docs/design.md` §18.1–§18.3 (built in revision 5).
 
 Pure functions, no I/O:
 
@@ -153,9 +159,10 @@ Rules:
 
 1. Entries are published in chronicle order only (BL-6, BL-13). `next_entry` never looks past an unpublished entry that comes after the last published one.
 2. The next entry is due when `effective_origin + publish_after <= now`. Otherwise the run waits for the next OS-scheduled invocation (CLI-7).
-3. There is no skip state. A late entry is published as soon as the run finds it due, and its lateness is added to `time_adjustment` (BL-12, BL-30).
+3. There is no skip state (BL-12). A late entry is published when found due; its lateness is not added to `time_adjustment` (BL-30).
+4. `is_missed`: due before `now - catch_up_after`. A missed entry waits until `catch_up_spacing` has passed since `last_published_at` (`catch_up_wait`), unless nothing is published yet (BL-32).
 
-Time adjustment worked example: origin 08:00, entries at `0s` and `12h`. Run at 08:00:12 publishes entry 1. Lateness is 12 s, so `time_adjustment` becomes `12s`. Entry 2 is due at 20:00:12, which keeps the 12-hour spacing from the actual post. If the Blogger was off for three days, entry 1 is published at the first run, and entry 2 is due 12 hours after that post, not immediately.
+Worked example: origin 08:00, entries every 5 minutes, Blogger off from 08:00 to 09:00, `catch_up_after: 30m`, `catch_up_spacing: 10m`. At 09:00 the entries due before 08:30 are missed: the first is published at 09:00, the next at 09:10, and so on; entries due later than 08:30 are published on time once they are reached. `time_adjustment` is only changed by `--shift-missed`.
 
 ### 6.4 Retry and failure handling (`blogger/runner.py`)
 
@@ -203,7 +210,7 @@ Tests use `FakePublisher` or `DryRunPublisher`. They never construct `BlueskyPub
 
 ### 6.6 Ledger (`blogger/ledger.py`)
 
-Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `mark_deleted(entry_id, at)`, `undeleted_post_ids()` (entries with a post ID and no `deleted_at`), `add_time_adjustment(delta)` (negative lateness is refused), `save()`, and `reset()`. `needs_deletion(entry)` is the test behind `undeleted_post_ids()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
+Implemented as the class `LedgerFile` (path plus model). Operations: `load`, `load_or_create`, `get(entry_id)` (absent → `unpublished`), `mark_published(...)`, `mark_failed(...)`, `mark_deleted(entry_id, at)`, `undeleted_post_ids()` (entries with a post ID and no `deleted_at`), `add_time_adjustment(shift)` (used only by `--shift-missed`; a negative shift is refused), `save()`, and `reset()`. `needs_deletion(entry)` is the test behind `undeleted_post_ids()`. `mark_*` add the attempts of the current call to the stored count. `mark_published` clears `last_error` and `error_permanent`.
 
 ```python
 def reset(ledger: Ledger) -> Ledger:

@@ -481,3 +481,110 @@ def test_missing_start_marker_is_refused_before_any_ai_call(story_dir, make_runn
     with pytest.raises(GenerationError, match="start_marker was not found"):
         _run(story_dir, runner)
     assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "language, expected, absent",
+    [
+        ("source", "in the language of the source text", "Language: source"),
+        ("fr", "Language: fr", "language of the source text"),
+    ],
+)
+def test_language_line_of_every_stage(story_dir, fake_runner, language, expected, absent):
+    """Checks SG-27: content.language "source" tells every stage to write in the language of the
+    source text; a language code is passed as before.
+
+    Expected: every stage request contains the expected line and not the other form.
+    If it fails: part_runner._language_line() lost a branch, and posts could come out in the
+    wrong language.
+    """
+    path = story_dir / "project.yaml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('language: "en"', f'language: "{language}"'),
+        encoding="utf-8",
+    )
+    run_generator(story_dir, fake_runner, now=lambda: NOW)
+    for _, _, user_input in fake_runner.calls:
+        assert expected in user_input and absent not in user_input
+
+
+def _posts(*offsets, reactions=()):
+    from microblogger.common.models import ChronicleEntry
+
+    entries = [ChronicleEntry(entry_id=f"e-{i}", character="della", publish_after=offset,
+                              text="x") for i, offset in enumerate(offsets)]
+    for i, offset in enumerate(reactions):
+        entries.append(ChronicleEntry(entry_id=f"r-{i}", character="jim", kind="like",
+                                      publish_after=offset, target="e-0"))
+    return entries
+
+
+@pytest.mark.parametrize(
+    "offsets, reactions, expected",
+    [
+        (("0s", "4h", "8h", "12h"), (), 60),  # posts every 4 hours: capped at 60
+        (("0s", "20m", "40m", "60m"), (), 10),  # every 20 minutes: half is 10
+        (("0s", "14m"), (), 5),  # half of 14 is 7, rounded down to 5
+        (("0s", "2m"), (), 5),  # never below 5
+        (("0s",), (), 60),  # one post: 60
+        (("0s", "4h"), ("1m", "2m"), 60),  # reactions are ignored
+    ],
+)
+def test_suggested_check_interval(offsets, reactions, expected):
+    """Checks the rule of SG-28: half the 10th-percentile gap between posts, rounded down to 5
+    minutes, between 5 and 60.
+
+    If it fails: chronicle_builder.suggested_check_interval() no longer follows design §18.4.
+    """
+    from microblogger.generator.chronicle_builder import suggested_check_interval
+
+    assert suggested_check_interval(_posts(*offsets, reactions=reactions)) == expected
+
+
+def test_nearest_rank_percentile_uses_the_smallest_tenth_of_the_gaps():
+    """Checks the percentile method (nearest rank, design §18.4): with 11 gaps, the 2nd smallest
+    gap is used, so one short gap among long ones does not decide alone.
+
+    Setup: one 10-minute gap, then 10 gaps of 2 hours. Expected: 60 (half of 2 hours, capped).
+    """
+    from microblogger.generator.chronicle_builder import suggested_check_interval
+
+    offsets = ["0s", "10m"] + [f"{10 + 120 * k}m" for k in range(1, 11)]
+    assert suggested_check_interval(_posts(*offsets)) == 60
+
+
+def test_generated_chronicle_records_the_suggested_interval(story_dir, fake_runner):
+    """Checks that mb-generate stores suggested_check_interval in the chronicle's generator block
+    (SG-28), readable through Chronicle.suggested_check_interval().
+
+    If it fails: _chronicle_data() lost the call; the app and the script could not show it.
+    """
+    run_generator(story_dir, fake_runner, now=lambda: NOW)
+    chronicle = load_yaml(story_dir / "chronicle.yaml", Chronicle)
+    assert chronicle.suggested_check_interval() in range(5, 61)
+
+
+def test_generation_blockers_report_what_the_generator_would_refuse(story_dir, fake_runner):
+    """Checks the public guard for the Project Manager (design §17.1): it reports a changed
+    model and a changed story mode, the same causes run_generator refuses, without raising.
+
+    Expected: no reason after a normal part; one reason naming the model after a model change;
+    a mode reason after a mode change.
+    If it fails: the app would show "generation blocked" for the wrong reasons.
+    """
+    from microblogger.common.files import resolve_project_paths
+    from microblogger.common.project import load_project
+    from microblogger.generator.pipeline import generation_blockers
+
+    run_generator(story_dir, fake_runner, now=lambda: NOW)
+    progress = load_yaml(story_dir / "generation-progress.yaml", GenerationProgress)
+    chronicle = load_yaml(story_dir / "chronicle.yaml", Chronicle)
+    config = load_project(resolve_project_paths(story_dir))
+    assert generation_blockers(progress, chronicle, config) == []
+
+    changed = config.model_copy(deep=True)
+    changed.generation.models.story_planning = "gpt-6-luna"
+    reasons = generation_blockers(progress, chronicle, changed)
+    assert len(reasons) == 1 and "story_planning model gpt-4o -> gpt-6-luna" in reasons[0]
+    assert "story_mode changed" in generation_blockers(None, chronicle, changed.model_copy(
+        update={"story_mode": "SM"}))[0]

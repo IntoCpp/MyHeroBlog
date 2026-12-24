@@ -12,6 +12,10 @@ secrets.md
 # Runtime output
 *.log
 *.tmp
+.microblogger.lock
+
+# Operator's local state: the Project Manager's project list, the price file (SG-29)
+/ongoing_blog/
 
 # test_data is a whitelist: everything in it is ignored (run data, logs, caches, measurements,
 # the operator's own test projects) except the files listed below. To add a file to the

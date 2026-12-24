@@ -18,6 +18,7 @@ The chronicle also records its last part (generator.last_part: its number and it
 which the pipeline compares with generation-progress.yaml at start (crash check, design §9).
 """
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -128,6 +129,7 @@ def _chronicle_data(
         # The first entry is time zero (SG-7). After a regeneration of part 1 the earliest entry
         # may start later; it is moved to 0s (nothing comes before it).
         entries = [entries[0].model_copy(update={"publish_after": timedelta(0)}), *entries[1:]]
+    generator = {**generator, "suggested_check_interval": suggested_check_interval(entries)}
     return {
         "schema_version": 2,
         "story": {"id": config.story.id, "title": config.story.title},
@@ -221,8 +223,30 @@ def cut_at(existing: Chronicle, offset: timedelta, last_part: dict | None) -> di
         generator["notes"] = notes
     else:
         generator.pop("notes", None)
-    data["generator"] = generator or None
+    generator["suggested_check_interval"] = suggested_check_interval(kept)
+    data["generator"] = generator
     return data
+
+
+SUGGESTED_MIN_MINUTES = 5
+SUGGESTED_MAX_MINUTES = 60
+
+
+def suggested_check_interval(entries: list[ChronicleEntry]) -> int:
+    """The check interval suggested for this chronicle, in whole minutes (SG-28, design §18.4).
+
+    Half of the 10th percentile (nearest rank) of the gaps between consecutive posts (all
+    characters together; reactions ignored), rounded down to a multiple of 5, between 5 and 60.
+    60 when there are fewer than two posts. Callers limit it to catch_up_after when they show it.
+    """
+    offsets = [entry.publish_after for entry in entries if entry.kind == "post"]
+    gaps = sorted(later - earlier for earlier, later in zip(offsets, offsets[1:], strict=False))
+    if not gaps:
+        return SUGGESTED_MAX_MINUTES
+    rank = math.ceil(len(gaps) / 10)  # nearest rank: the ceil(n/10)-th smallest gap
+    minutes = int(gaps[rank - 1].total_seconds() // 60) // 2
+    minutes = minutes // 5 * 5
+    return max(SUGGESTED_MIN_MINUTES, min(SUGGESTED_MAX_MINUTES, minutes))
 
 
 def _notes_up_to(notes: str, last: int) -> str:

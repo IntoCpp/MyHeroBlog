@@ -2,7 +2,7 @@
 
 This is the design overview for the whole project. The detailed design of each code folder is in that folder's readme (see the table below). The user-facing description is in the root [README.md](../README.md), and the specification is [requirements.md](requirements.md).
 
-**Status:** Revision 5 (Project Manager GUI, §17; schedule catch-up and other core changes, §18), approved design not yet built. Revision 4 (multi-character blogging, §16) is built. Revision 2 was approved by the operator; after the initial development phase it lived in the README's "Design" section. Revision 3 moved it back to this file. Revision 4 adds several characters per story, one configuration file, the interactions stage, and linked interactions between accounts. Requirement IDs (SG-, BL-, MC-, GUI-, CLI-, ERR-, T-, NFR-) refer to `requirements.md`.
+**Status:** Revision 5 (Project Manager GUI, §17; schedule catch-up and other core changes, §18), approved design; §18 is built (task A2) and §17 is built (task B). Revision 4 (multi-character blogging, §16) is built. Revision 2 was approved by the operator; after the initial development phase it lived in the README's "Design" section. Revision 3 moved it back to this file. Revision 4 adds several characters per story, one configuration file, the interactions stage, and linked interactions between accounts. Requirement IDs (SG-, BL-, MC-, GUI-, CLI-, ERR-, T-, NFR-) refer to `requirements.md`.
 
 **Section numbers.** The § numbers are kept from the original design document, because `requirements.md` and the folder readmes cite them. Sections that are not in this file are in the folder readmes:
 
@@ -16,7 +16,7 @@ This is the design overview for the whole project. The detailed design of each c
 | §11 | Testing design | [tests/readme.md](../tests/readme.md) |
 | — | Prompts for the four AI stages | [prompts/readme.md](../prompts/readme.md) |
 | §16 | Multi-character blogging (overview; details in the folder readmes) | This file |
-| §17 | Project Manager GUI (overview; details in `src/microblogger/gui/readme.md` once built) | This file |
+| §17 | Project Manager GUI (overview; details in `src/microblogger/gui/readme.md`) | This file |
 | §18 | Core changes of revision 5: catch-up, disabled character, language, suggested interval, price file, comment-keeping save, publish step and lock | This file, then the folder readmes when built |
 
 §12 is cited in the traceability table (§13) but is not present in the current documents.
@@ -115,6 +115,8 @@ src/microblogger/
     mentions.py                  # @{id} placeholders: find, replace by name or handle
     durations.py                 # "0s", "12h", "1d" <-> timedelta
     files.py                     # safe YAML load/save, atomic write, path resolution
+    project_writer.py            # revision 5: comment-keeping save of project.yaml (§18.5)
+    lock.py                      # revision 5: project lock .microblogger.lock (§17.3)
     source.py                    # source reader: .txt as UTF-8, .epub via ebooklib (§5.5)
     logging_setup.py             # console + file handler, log_verbose, redaction filter
     env.py                       # loads .env from the working directory; shell variables win (§10)
@@ -133,7 +135,8 @@ src/microblogger/
     knowledge.py                 # who knows whom: start values, stage-1 updates, placeholder checks
     regeneration.py              # regenerate one character, part by part (MC-21, MC-22)
     validation.py                # post-generation checks (§5.6)
-    usage.py                     # usage log and the price table for the cost estimate
+    usage.py                     # usage log and the cost estimate from ongoing_blog/prices.yaml
+    __main__.py                  # python -m microblogger.generator
   blogger/
     cli.py                       # argparse + main(); publish / dry-run / testconn / reset / delete; auto-continue
     config.py                    # origin and credential checks (project.yaml is read by common/project.py)
@@ -141,9 +144,10 @@ src/microblogger/
     render.py                    # SM prefix, mentions, overflow (MC-26, MC-27)
     selection.py                 # which entries a run may publish; held-back entries (MC-24, MC-25, MC-29)
     scheduler.py                 # pure due-time and next-entry functions
-    ledger.py                    # LedgerFile: load/create/save, get, mark_*, add_time_adjustment, reset
+    ledger.py                    # LedgerFile: load/create/save, get, mark_*, add_time_adjustment (--shift-missed), reset
     runner.py                    # publish run: loop, retry, stop-on-failure; delete run per account
     step.py                      # revision 5: one publish step with the lock (script and GUI, §17.3)
+    __main__.py                  # python -m microblogger.blogger
   publishing/
     base.py                      # Publisher protocol (posts, reactions, records), result types
     bluesky.py                   # BlueskyPublisher adapter
@@ -255,7 +259,7 @@ Cache, progress and usage files are read only by the Generator. The Blogger igno
 | Multi-character blogging (MC-1–MC-34) | 16 |
 | Disabled character (MC-35) | 18.6 |
 | Language, suggested interval, price file (SG-27–SG-29) | 18.4, 18.7, 18.8 |
-| Project Manager (GUI-1–GUI-35, CLI-10) | 17, 18.5, 18.9, 18.10 |
+| Project Manager (GUI-1–GUI-38, CLI-10) | 17, 18.5, 18.9, 18.10 |
 
 ---
 
@@ -378,7 +382,7 @@ The quality points found in that work (secrets, reaction frequency, hashtags) ar
 
 ## 17. Project Manager (revision 5)
 
-Requirements: section 16 of `requirements.md` (GUI-1 to GUI-35). The detailed design of the package goes into `src/microblogger/gui/readme.md` when it is built (task B).
+Requirements: section 16 of `requirements.md` (GUI-1 to GUI-38). Built (task B); the detailed design of the package, and its small deviations from this text, are in `src/microblogger/gui/readme.md`.
 
 ### 17.1 Technology and process
 
@@ -400,13 +404,12 @@ Logic modules do not import NiceGUI, so they are tested without a browser (GUI-3
 | `app.py` | `main()`: NiceGUI setup, the page (top bar, splitter: tree on the left, view on the right), Exit, start-up (load the state, resume running projects). |
 | `store.py` | `AppState` (pydantic): app settings and the project list of `ongoing_blog/projects.yaml`; load, atomic save. Running flags, intervals, acknowledged log positions, last connection test. |
 | `status.py` | `project_status(project_dir, app_entry, now) -> ProjectStatus`: the state (§17.4), its reason in words, and every value of the overview (GUI-8 to GUI-13). Pure apart from reading files; `now` passed in. |
-| `preview.py` | The upcoming entries with due times for the current or a chosen origin, with the scheduler functions (GUI-17); the due times include the ledger's `time_adjustment`, as the Blogger computes them. Writes nothing. |
 | `logs.py` | Tail of a log file, level of each line, new lines after the acknowledged position, grouping of repeated lines, rotation (GUI-28 to GUI-30). |
 | `cost.py` | Totals per project and per model from `generation-usage.yaml` and the price file (GUI-32); price edits written to `ongoing_blog/prices.yaml`. |
 | `forms.py` | The mapping between form fields and `ProjectConfig` (and character), the help texts (read from the comments of `docs/project_template.yaml`), the change warnings and the name check (GUI-21 to GUI-23). Saves through the comment-keeping save of `common/` (§18.5). |
 | `runner.py` | One `ProjectRunner` per project: the check timer, one action at a time, the stopped-only rule, the subprocess calls, the lock (§17.3). |
 | `folders.py` | The folder listing of the in-app folder browser. |
-| `views/` | `tree.py`, `overview.py`, `config_form.py`, `character_form.py`, `chronicle.py`, `cost.py`, `logs.py`, `folder_browser.py`, `dialogs.py` (confirmations, typed story id), `restart_wizard.py`. |
+| `views/` | `tree.py`, `overview.py`, `config_form.py`, `characters.py` (list), `character_form.py`, `chronicle.py` (with **Try another origin**, GUI-17), `cost.py`, `logs.py`, `folder_browser.py`, `dialogs.py` (dialogs created in the page layout so the refresh keeps them open, GUI-38; confirmations, typed story id), `restart_wizard.py`. |
 
 Import rule: `gui/` may import `common/`, `generator/`, `blogger/`, `publishing/`; no core module imports `microblogger.gui` (a test walks the core modules' imports).
 
@@ -471,7 +474,7 @@ projects:
 
 ### 17.6 Screen
 
-One page, two panes; the top bar holds **Add project**, the count of running projects, **Settings** and **Exit**. The tree shows each project (status dot, title, badge, tooltip with the reason) with the children Overview, Configuration, Characters (one node per character with an enabled / disabled / missing-credentials dot, and "Add character"; no Remove: a character is removed by a hand edit, GUI-21), Chronicle, Cost and Logs.
+One page, two panes; the top bar holds **Add project**, the count of running projects, **Settings** and **Exit**. The tree shows each project (status dot, title, badge, tooltip with the reason) (the project node opens the overview) with the children Configuration, Characters (the characters list, GUI-37; one node per character with an enabled / disabled / missing-credentials dot, and "Add character"; no Remove: a character is removed by a hand edit, GUI-21), Chronicle, Cost and Logs.
 
 The layout sketch and the form tables below were approved by the operator in the planning of revision 5 (2026-12-21). They are the reference for task B, together with GUI-8 to GUI-23. The values in the sketch are examples. The form help texts live in `docs/project_template.yaml` (§18.10).
 
@@ -482,15 +485,15 @@ The layout sketch and the form tables below were approved by the operator in the
 | Micro Blogger - Project Manager      [+ Add project]  Running: 2   [Settings] [Exit] |
 +-------------------------------+------------------------------------------------------+
 | (B) The Gift of the Magi  [3] |  THE GIFT OF THE MAGI                     (B) Running |
-|   +- Overview                 |  Folder: test_data/the_gift_of_the_magi [Open folder] |
-|   +- Configuration            |  Mode: MM   Platform: bluesky   Dry run: off          |
-|   +- Characters               |  Checks every 10 min (suggested 10); next 14:20       |
-|   |   +- (o) Della            |  [Stop]  [Publish now]  [Preview]  [Test connection]  |
-|   |   +- (o) Jim              |  [Generate next part]  [Restart story...]             |
-|   |   +- [+ Add character]    |------------------------------------------------------|
-|   +- Chronicle                |  Next post   e-0014 della  Sat 20 Dec 18:00 (local)   |
-|   +- Cost                     |              "Found the perfect platinum fob..."      |
-|   +- Logs                (3)  |  Last post   e-0013 della  Sat 20 Dec 06:02 (local)   |
+|   +- Configuration            |  Folder: test_data/the_gift_of_the_magi [Open folder] |
+|   +- Characters               |  Mode: MM   Platform: bluesky   Dry run: off          |
+|   |   +- (o) Della            |  Checks every 10 min (suggested 10); next 14:20       |
+|   |   +- (o) Jim              |  [Stop]  [Publish now]  [Test connection]             |
+|   |   +- [+ Add character]    |  [Generate next part]  [Restart story...]             |
+|   +- Chronicle                |------------------------------------------------------|
+|   +- Cost                     |  Next post   e-0014 della  Sat 20 Dec 18:00 (local)   |
+|   +- Logs                (3)  |              "Found the perfect platinum fob..."      |
+|                               |  Last post   e-0013 della  Sat 20 Dec 06:02 (local)   |
 | (G) The Three Musketeers      |  Published   13 of 25 publishable  (0 failed)         |
 | (R) My new book               |  Schedule    on time  (or: 4 missed, catch-up ~15:10) |
 |                               |  Book        part 1 of ~1, story complete             |
@@ -505,7 +508,8 @@ The layout sketch and the form tables below were approved by the operator in the
 **The tree:**
 
 - Project node: status dot, name (`story.title`), and a badge with the count of new warnings and errors. A tooltip shows the status reason (for example "next post 18:00" or "missing BLUESKY_HANDLE_FOR_TES_A").
-- Children: **Overview**, **Configuration**, **Characters** (one node per character, with a small dot: enabled, disabled, or missing credentials; plus "Add character"), **Chronicle**, **Cost**, **Logs**.
+- Clicking the project node opens its overview; the selected node stays marked (GUI-38). Every clickable control has a tooltip that says why or when to use it (GUI-36).
+- Children: **Configuration**, **Characters** (opens the characters list; one node per character, with a small dot: enabled, disabled, or missing credentials; plus "Add character"), **Chronicle**, **Cost**, **Logs**.
 - Right-click on a project (or a "..." button): Open folder, Remove from list, Run/Stop.
 
 **Configuration form.** One form per section, with **Save / Cancel**, validation and change warnings as in GUI-22 and GUI-23. Fields, from `ProjectConfig` (`schema_version` is fixed and hidden):
@@ -552,7 +556,7 @@ The layout sketch and the form tables below were approved by the operator in the
 
 ## 18. Core changes of revision 5
 
-Requirements: BL-30, BL-32, BL-33, MC-35, SG-27 to SG-29, CLI-9, CLI-10, GUI-24, GUI-25. Built in task A2; the folder readmes are updated with the code.
+Requirements: BL-30, BL-32, BL-33, MC-35, SG-27 to SG-29, CLI-9, CLI-10, GUI-24, GUI-25. Built in task A2 (the lock itself lives in `common/lock.py`, used by `blogger/step.py`); the folder readmes describe the code.
 
 ### 18.1 Fixed time adjustment
 

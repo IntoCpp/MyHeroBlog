@@ -1,16 +1,17 @@
 """Publish a project's chronicle until every entry is posted (real-life test).
 
-Runs mb-blog again and again. Between runs it waits, so an entry is posted when its due time
-comes. It stops when every entry is published, or when it cannot make progress: a permanent
-failure that needs the operator, or a problem that the next run would repeat (for example
-missing credentials). Every run uses the normal publish path, so the ledger and the retry rules
-apply as usual.
+Runs the publish step (blogger/step.py: the lock, then the normal mb-blog publish path) again and
+again, waiting the interval after each step, so an entry is posted when its due time comes and
+missed entries are caught up (BL-32). It stops when every entry is published, or when it cannot
+make progress: a permanent failure that needs the operator, or a problem that the next run would
+repeat (for example missing credentials). The Project Manager runs the same step.
 
-At start, if the next entry has a permanent failure from an earlier run, it asks the operator
-to stop (and reset the ledger by hand) or to reset that entry now and continue.
+At start it prints the chronicle's suggested check interval, and if the next entry has a
+permanent failure from an earlier run, it asks the operator to stop (and reset the ledger by
+hand) or to reset that entry now and continue.
 
 Usage (from the project folder that contains pyproject.toml):
-    uv run python scripts/publish_until_done.py PROJECT_DIR [--interval SECONDS]
+    uv run python scripts/publish_until_done.py PROJECT_DIR [--interval MINUTES]
 """
 
 import argparse
@@ -18,18 +19,16 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from microblogger.blogger.cli import continue_story
-from microblogger.blogger.cli import main as run_blogger
 from microblogger.blogger.ledger import LedgerFile
 from microblogger.blogger.scheduler import next_entry
 from microblogger.blogger.selection import publishable
-from microblogger.common.env import load_dotenv_file
+from microblogger.blogger.step import BLOCKED, BUSY, DONE, is_blocked, run_step
 from microblogger.common.errors import MicroBloggerError
 from microblogger.common.files import load_yaml, resolve_project_paths
 from microblogger.common.models import Chronicle
 from microblogger.common.project import load_project
 
-DEFAULT_INTERVAL_SECONDS = 60
+DEFAULT_INTERVAL_MINUTES = 10
 EXIT_OK = 0
 EXIT_STOPPED = 1
 EXIT_BAD_ARGUMENTS = 2
@@ -43,8 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--interval",
         type=int,
-        default=DEFAULT_INTERVAL_SECONDS,
-        help=f"seconds to wait between runs (default {DEFAULT_INTERVAL_SECONDS})",
+        default=DEFAULT_INTERVAL_MINUTES,
+        help=(
+            f"minutes to wait after each run (default {DEFAULT_INTERVAL_MINUTES}); the script "
+            "prints the chronicle's suggested value at start"
+        ),
     )
     return parser
 
@@ -52,30 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
 def _ledger_state(project_dir: Path):
     """Return the next entry to publish (None when all are published) and its ledger state."""
     paths = resolve_project_paths(project_dir)
-    config = load_project(paths)
+    config = load_project(paths).enabled_only()
     chronicle = load_yaml(paths.chronicle, Chronicle)
     ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
     entry = next_entry(publishable(chronicle, config), ledger)
     if entry is None:
         return None, None
     return entry, ledger.get(entry.entry_id)
-
-
-def _next_entry_or_continue(project_dir: Path):
-    """Like _ledger_state, but when nothing is left to publish, first run the next part of the
-    story if project.yaml has auto_continue on. mb-blog checks the queue only at the start of a
-    run, so without this check the script would stop before the next part is generated.
-    """
-    entry, state = _ledger_state(project_dir)
-    if entry is None:
-        load_dotenv_file()  # the API key is needed if a part is generated (mb-blog loads it too)
-        paths = resolve_project_paths(project_dir)
-        config = load_project(paths)
-        if config.auto_continue:
-            print("No entries left to publish. Checking whether the next part is needed.")
-            continue_story(paths, config)
-            entry, state = _ledger_state(project_dir)
-    return entry, state
 
 
 def _check_real_run(project_dir: Path) -> None:
@@ -85,11 +70,6 @@ def _check_real_run(project_dir: Path) -> None:
             "project.yaml has publishing.dry_run: true, so this would not post anything. "
             "Set it to false for a real-life test."
         )
-
-
-def _is_blocked(state) -> bool:
-    """True when the entry failed permanently: no run posts it until the ledger is reset."""
-    return state.status == "failed" and state.error_permanent
 
 
 def _print_blocked(project_dir: Path, entry, state) -> None:
@@ -129,7 +109,7 @@ def _reset_entry(project_dir: Path, entry_id: str) -> None:
 def _check_previous_error(project_dir: Path, ask=input) -> bool:
     """Start-up check. Returns True when the run may go on, False when the operator stops it."""
     entry, state = _ledger_state(project_dir)
-    if entry is None or not _is_blocked(state):
+    if entry is None or not is_blocked(state):
         return True
     _print_blocked(project_dir, entry, state)
     if _ask_stop_or_reset(ask) == "S":
@@ -142,41 +122,55 @@ def _check_previous_error(project_dir: Path, ask=input) -> bool:
     return True
 
 
-def publish_until_done(project_dir: Path, interval: int, sleep=time.sleep, ask=input) -> int:
+def _print_suggested_interval(project_dir: Path, interval: int) -> None:
+    """The chronicle's suggested check interval, limited to catch_up_after (SG-28, CLI-10), and a
+    warning when the interval would turn on-time entries into missed ones (BL-32)."""
+    paths = resolve_project_paths(project_dir)
+    config = load_project(paths)
+    limit = int(config.publishing.catch_up_after.total_seconds() // 60)
+    if paths.chronicle.is_file():
+        suggested = load_yaml(paths.chronicle, Chronicle).suggested_check_interval()
+        if suggested is not None:
+            print(f"Suggested check interval: {min(suggested, limit)} minutes (using {interval}).")
+    if interval > limit:
+        print(
+            f"Warning: the interval ({interval} minutes) is longer than "
+            f"publishing.catch_up_after ({limit} minutes), so entries that are on time will be "
+            "treated as missed and spaced out."
+        )
+
+
+def publish_until_done(
+    project_dir: Path, interval: int, sleep=time.sleep, ask=input, step=run_step
+) -> int:
+    """interval in minutes."""
     _check_real_run(project_dir)
+    _print_suggested_interval(project_dir, interval)
     if not _check_previous_error(project_dir, ask):
         return EXIT_STOPPED
     while True:
-        entry, state = _next_entry_or_continue(project_dir)
-        if entry is None:
+        result = step(project_dir)
+        if result.result == DONE:
             print("All entries are published. Done.")
             return EXIT_OK
-
-        code = run_blogger([str(project_dir)])
-        entry, state = _next_entry_or_continue(project_dir)
-        if entry is None:
-            print("All entries are published. Done.")
-            return EXIT_OK
-        if _is_blocked(state):
-            # The cause (content, credentials, configuration) needs the operator: waiting for
-            # the next run would change nothing.
-            _print_blocked(project_dir, entry, state)
-            print("Fix the cause, then run this script again; it will offer to reset the entry.")
-            return EXIT_STOPPED
-        if code != 0 and state.status != "failed":
-            print(
-                f"The run stopped before posting {entry.entry_id}. See blogger.log for the reason."
-            )
-            return code
-
-        # No print here: mb-blog already logs one line per run (short log, MC-32).
-        sleep(interval)
+        if result.result == BLOCKED:
+            print(f"Stopped: {result.reason}.")
+            if result.reason and "failed permanently" in result.reason:
+                print(
+                    "Fix the cause, then run this script again; it will offer to reset the entry."
+                )
+                return EXIT_STOPPED
+            return result.exit_code or EXIT_STOPPED
+        if result.result == BUSY:
+            print(f"The project is busy (process {result.process}); waiting for the next check.")
+        # Otherwise no print: mb-blog already logs one line per run (short log, MC-32).
+        sleep(interval * 60)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.interval < 1:
-        print("error: --interval must be at least 1 second")
+        print("error: --interval must be at least 1 minute")
         return EXIT_BAD_ARGUMENTS
     try:
         return publish_until_done(args.project_dir, args.interval)

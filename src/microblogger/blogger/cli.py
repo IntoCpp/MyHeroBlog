@@ -10,6 +10,8 @@ Usage:
   mb-blog PROJECT_DIR [-v] --reset-ledger --yes restore the ledger to a first-run state
                                                 (refused while posts are not deleted)
   mb-blog PROJECT_DIR [-v] --testconn           log in, read the profile, post nothing
+  mb-blog PROJECT_DIR [-v] --shift-missed       move the rest of the story by the time missed,
+                                                instead of catching up; post nothing (BL-33)
 
 Exit codes: 0 success or nothing due; 1 a stated error or a failed entry; 2 bad arguments.
 """
@@ -29,7 +31,7 @@ from microblogger.blogger.accounts import (
 )
 from microblogger.blogger.config import require_origin
 from microblogger.blogger.ledger import LedgerFile
-from microblogger.blogger.runner import run_delete, run_dry, run_publish
+from microblogger.blogger.runner import run_delete, run_dry, run_publish, run_shift
 from microblogger.blogger.scheduler import next_entry
 from microblogger.blogger.selection import publishable
 from microblogger.common.env import load_dotenv_file, secret_values
@@ -85,6 +87,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="set every ledger entry to unpublished and the time adjustment to 0s (needs --yes)",
     )
+    modes.add_argument(
+        "--shift-missed",
+        action="store_true",
+        help=(
+            "after a pause: move the rest of the story later by the time missed, instead of "
+            "catching up the missed entries one by one; post nothing"
+        ),
+    )
     parser.add_argument(
         "--yes",
         action="store_true",
@@ -132,6 +142,8 @@ def main(
             return _delete(paths, fakes)
         if args.testconn:
             return _testconn(paths, fakes)
+        if args.shift_missed:
+            return _shift(paths)
         return _publish(
             paths, dry_run=args.dry_run, fakes=fakes, generator_runner=generator_runner
         )
@@ -163,6 +175,8 @@ def _mode_name(args: argparse.Namespace) -> str:
         return "delete posts"
     if args.testconn:
         return "connection test"
+    if args.shift_missed:
+        return "shift missed"
     if args.dry_run:
         return "dry run"
     return "publish"
@@ -209,7 +223,8 @@ def _reset(paths: ProjectPaths) -> int:
 
 def _delete(paths: ProjectPaths, fakes: FakeAccounts) -> int:
     """Delete the story's posts on every account, and record it in the ledger (MC-30).
-    Not in a dry run."""
+    Not in a dry run. Uses every listed character, enabled or not: a disabled character's
+    earlier posts are deleted too, so its credentials are needed (MC-7, MC-35)."""
     config = load_project(paths)
     if config.publishing.dry_run:
         raise ConfigError(
@@ -221,10 +236,25 @@ def _delete(paths: ProjectPaths, fakes: FakeAccounts) -> int:
     return run_delete(ledger, _accounts(config, fakes), config)
 
 
+def _shift(paths: ProjectPaths) -> int:
+    """--shift-missed (BL-33). Needs the origin and the chronicle, not the credentials: it posts
+    nothing (MC-7). Not in a dry run."""
+    config = load_project(paths).enabled_only()
+    if config.publishing.dry_run:
+        raise ConfigError(
+            "project.yaml has publishing.dry_run: true; a dry run has no schedule to shift."
+        )
+    origin = require_origin(config)
+    chronicle = load_yaml(paths.chronicle, Chronicle)
+    ledger = LedgerFile.load_or_create(paths.ledger, chronicle.story.id)
+    return run_shift(chronicle, ledger, origin, config)
+
+
 def _testconn(paths: ProjectPaths, fakes: FakeAccounts) -> int:
-    """Check every account. Needs project.yaml and credentials, not the chronicle (CLI-4)."""
+    """Check the account of every enabled character. Needs project.yaml and credentials, not the
+    chronicle (CLI-4, MC-7)."""
     logger = logging.getLogger(LOGGER_NAME)
-    config = load_project(paths)
+    config = load_project(paths).enabled_only()
     accounts = _accounts(config, fakes)
     ok = True
     for publisher, character_ids in accounts.groups():
@@ -288,7 +318,8 @@ def _publish(
     fakes: FakeAccounts,
     generator_runner: StageRunner | None = None,
 ) -> int:
-    config = load_project(paths)
+    # A disabled character is treated as not listed (MC-35).
+    config = load_project(paths).enabled_only()
 
     if dry_run or config.publishing.dry_run:
         chronicle = load_yaml(paths.chronicle, Chronicle)

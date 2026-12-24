@@ -90,6 +90,15 @@ def setup_logging(
     return logger
 
 
+def close_logging() -> None:
+    """Close the handlers of the utility logger, so no log file stays open (a process that runs
+    several tool runs, such as publish_until_done.py: Windows cannot rename an open file)."""
+    logger = logging.getLogger(LOGGER_NAME)
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
+
+
 # Pass as extra= to a log call that alone should not make a run write its header (MC-32).
 QUIET = {"quiet": True}
 

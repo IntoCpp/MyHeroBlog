@@ -9,13 +9,14 @@ This readme is the summary for the folder. The design details are in the section
 | Module | Responsibility |
 | --- | --- |
 | `cli.py` | Command line (`mb-generate PROJECT_DIR [-v] [--redo-from N] [--allow-mixed-settings]`). Loads `.env`, sets up logging, runs one part, turns errors into exit codes. |
-| `pipeline.py` | Runs one unit of work: a pending character regeneration step, else the next part: project, source, progress, the guards (including the story mode), the stages (cache hit or AI call), reactions, validation, chronicle append, progress write. Writes the chronicle before the progress file. |
+| `pipeline.py` | Runs one unit of work (with the enabled characters only, `enabled_only()`): a pending character regeneration step, else the next part: project, source, progress, the guards (including the story mode), the stages (cache hit or AI call), reactions, validation, chronicle append, progress write. Writes the chronicle before the progress file. `generation_blockers(progress, chronicle, config)` (with `settings_changes`, `mode_change`) gives the guard messages without running, for the GUI. |
 | `part_runner.py` | What the stages of one part need: `PartContext` (project, part text, story so far, knowledge, follows, which characters to write), `build_stage_input` (the request text of each stage, with the mode rules, the knowledge and, in MM, the posts for stage 4), `posts_from_blog` (stage-3 posts to drafts, mentions cleaned), `run_stages` (cache or AI call for each stage). Shared by normal parts and regeneration. |
 | `knowledge.py` | Who knows whom: start values from `knows_at_start`, stage-1 updates, `knows`, mention cleaning (`@{id}` only for known blogger characters in MM), and the lines shown to the model. Pure. |
 | `interactions.py` | After stage 4 (MM): keeps the reactions that follow the rules (knowledge, own post, thread of at most 3 replies, focus during a regeneration), adds the likes of mentioned characters and the missing follows, moves a follow before the first reaction it allows, and sets every offset (2 minutes to 8 hours after the target; a few minutes after the reacting character's next own post when there is one; from a hash of the ids, so runs are repeatable). No AI. |
 | `regeneration.py` | One character's `regenerate` label differs from the one stored in the chronicle: rewrite that character, one part per run, and store the label after the last part (MC-21, MC-22). |
 | `batching.py` | Cuts the source text into parts: at most `batch_source_chars`, cut at a line break. Pure functions, no I/O. |
-| `usage.py` | The usage log (`generation-usage.yaml`): one record per AI call, the price table, the estimate, and the run totals. |
+| `usage.py` | The usage log (`generation-usage.yaml`): one record per AI call, the estimate from the operator's price file `ongoing_blog/prices.yaml` (`load_prices`, SG-29; no file or no price: `estimated_usd` is null), and the run totals. |
+| `__main__.py` | Makes `python -m microblogger.generator` run `mb-generate`. |
 | `stages.py` | The four `StageSpec` records (name, payload model, model setting key, prompt file), `stages_for(mode)` (stage 4 only in MM), and the payload models `ChapterAnalysis` (with knowledge updates and whereabouts), `StoryPlan`, `BlogGeneration`, `InteractionPlan`. |
 | `cache.py` | Reads and writes `cache-*.yaml`. A corrupt or mismatched file stops the run with a message that says how to recover. It is never overwritten automatically. |
 | `agent_runner.py` | The only module that imports the OpenAI Agents SDK. `OpenAIStageRunner` runs each stage as one agent call. The `StageRunner` protocol and `StageResult` are the interface that tests fake. |
@@ -63,6 +64,8 @@ The Blogger calls the same `run_generator` for auto-continue (`blogger/cli.py`).
 ## Status
 
 Phase 5 is code-complete. The real `OpenAIStageRunner` is the default. The prompt drafts in `prompts/` are not reviewed yet, so they must be reviewed before a real run. A run without `OPENAI_API_KEY` works only when the caches of the next part exist (or the story is complete). Web research (`allow_research: true`) is refused until it is built.
+
+Revision 5: disabled characters are left out, `language: source` asks for the source's language (SG-27), the chronicle carries the suggested check interval, and prices come from the price file.
 
 Batching (one part per run) is built. The live measurement on the Musketeers EPUB is pending the operator's review of its project files.
 
@@ -191,7 +194,7 @@ Checks the model does not perform reliably (for example the exact count of posts
 
 ### 5.7 Chronicle output
 
-`chronicle_builder.py` builds the `Chronicle` model from `project.yaml` and the drafts of the part. It sets `generated_at` to the current UTC time, copies `content.language` and `max_post_length`, and sets `generator.notes` (one `part N:` line per part) and `generator.last_part` (`part`: the number of the last part in the chronicle; `offset_base`: the offset where it starts). `--redo-from` rewrites both when it cuts the chronicle, and drops the notes of the removed parts. `generator.regenerated` stores the last `regenerate` label of each character. The Blogger ignores `notes`, `in_story_time`, and `generator` (§7.2).
+`chronicle_builder.py` builds the `Chronicle` model from `project.yaml` and the drafts of the part. It sets `generated_at` to the current UTC time, copies `content.language` and `max_post_length`, sets `suggested_check_interval` (half of the 10th-percentile gap between posts, a multiple of 5 minutes from 5 to 60; 60 with fewer than two posts; BL-33, SG-28), and sets `generator.notes` (one `part N:` line per part) and `generator.last_part` (`part`: the number of the last part in the chronicle; `offset_base`: the offset where it starts). `--redo-from` rewrites both when it cuts the chronicle, and drops the notes of the removed parts. `generator.regenerated` stores the last `regenerate` label of each character. The Blogger ignores `notes`, `in_story_time`, and `generator` (§7.2).
 
 ---
 
@@ -214,7 +217,7 @@ Both files live in the project folder and are written atomically.
 
 **`generation-usage.yaml`** (`UsageFile`)
 
-One record per AI call: `timestamp`, `part`, `stage`, `model`, `requests`, `input_tokens`, `output_tokens`, and `estimated_usd` (null when the model has no price in `generator/usage.py`). A call that fails is not recorded, because the SDK reports no usage for it.
+One record per AI call: `timestamp`, `part`, `stage`, `model`, `requests`, `input_tokens`, `output_tokens`, and `estimated_usd` (null when the model has no price in `ongoing_blog/prices.yaml`, a git-ignored file the operator keeps: `models: {name: {input_per_million, output_per_million}}`; an invalid file is warned about and ignored). A call that fails is not recorded, because the SDK reports no usage for it.
 
 **Cache files of a part** are named `cache-part-NNN-<stage>.yaml` (for example `cache-part-001-story-planning.yaml`). A regeneration uses its own: `cache-part-NNN-<stage>-regen-<character>-<label>.yaml`. They keep the contract of §5.4 (`CacheFile`).
 

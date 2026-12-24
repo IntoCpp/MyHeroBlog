@@ -8,7 +8,7 @@ Run all tests from the project root:
 uv run pytest
 ```
 
-Sub-folders (`common/`, `generator/`, `blogger/`, `publishing/`) hold the test modules for the matching package. They have no readme of their own, by the project documentation rule.
+Sub-folders (`common/`, `generator/`, `blogger/`, `publishing/`, `gui/`) hold the test modules for the matching package. They have no readme of their own, by the project documentation rule.
 
 **Live tests (`live/`, MC-34).** `live/test_live_bluesky.py` uses the two test accounts (`BLUESKY_HANDLE_FOR_TES_A` and `..._TES_B`, read from `.env`): A posts with a mention of B; B follows, likes, replies, quotes, reposts and unfollows; then every record the test made is deleted. It is marked `live` and `pyproject.toml` adds `-m 'not live'` to every run, so it runs only with `uv run pytest -m live`. Run it only after a change to the publishing or Blogger code, so Bluesky does not flag the accounts. It is skipped when the credentials are not set. Never point it at another account.
 
@@ -21,6 +21,10 @@ Every test has a docstring in three parts: what it checks, the expected result, 
 Test modules have unique file names across folders (for example the generator CLI tests are `generator/test_cli.py` and the Blogger CLI tests are `blogger/test_blog_cli.py`), because the sub-folders have no `__init__.py`. Give any new test module a name that no other folder uses.
 
 The batch feature has its own modules: `tests/generator/test_batching.py` (cutting the source), `test_parts.py` (multi-part runs, resume, `--redo-from`, hand edits, the mixed-settings guard, orphan chronicles, the repair of a part written to the chronicle but not recorded in the progress), `test_usage.py` (the usage log and the estimate), and `tests/blogger/test_auto_continue.py` (auto-continue on, off, and after a generator failure).
+
+Revision 5 added `tests/common/test_project_writer.py` (comments, quotes and line endings kept), `test_template.py` (the template loads and documents every key), `test_lock.py` (lock, stale takeover, injected process and boot checks), `tests/blogger/test_step.py` (step results and the lock), and `test_import_rule.py` (no core module imports `microblogger.gui`, GUI-34). Catch-up is in `test_scheduler.py` and `test_runner.py`; the autouse fixture `isolated_prices` points the price file at a missing path.
+
+The Project Manager's tests are in `gui/` (task B, GUI-35): `test_gui_store.py`, `test_gui_status.py` (the status rules of design §17.4 and the overview values), `test_gui_chronicle_cost.py` (due times for another origin, cost), `test_gui_logs.py` (levels, acknowledged positions, grouping, rotation), `test_gui_forms.py` (form to `project.yaml` mapping, help texts, warnings, name check), `test_gui_runner.py` (step results, lock, refusals; the subprocess call is a fake, so no process runs) and `test_gui_views.py` (a few page flows with NiceGUI's simulated user, no browser). `gui/gui_data.py` holds their shared values and fixtures (a sub-folder `conftest.py` would clash with the top one). Async tests use the anyio pytest plugin (`@pytest.mark.anyio`). The simulated user retries its checks with short internal waits; no test reads the wall clock.
 
 The fakes shared by the tests live in `conftest.py`: `FakeStageRunner` (generator, no AI call) and `FakePublisher` (Blogger, scripted results). `FakeClock` sets the time, so no test waits.
 

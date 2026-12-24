@@ -35,6 +35,34 @@ def _describe(path: Path, error: PydanticValidationError) -> str:
     )
 
 
+def read_text(path: Path) -> str:
+    """The UTF-8 text of a file. Raises FileMissingError (ERR-2) or ValidationError."""
+    path = Path(path)
+    if not path.is_file():
+        raise FileMissingError(f"required file not found: {path}")
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValidationError(f"{path.name}: cannot read as UTF-8 text: {exc}") from exc
+
+
+def parse_yaml(text: str, name: str) -> object:
+    """The data of a YAML text (an empty text gives {}). name is the file name for messages."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValidationError(f"{name}: invalid YAML: {exc}") from exc
+    return {} if data is None else data
+
+
+def validate_data[ModelT: BaseModel](data: object, model: type[ModelT], name: str) -> ModelT:
+    """Validate parsed YAML data against a model. The ValidationError names the file and field."""
+    try:
+        return model.model_validate(data)
+    except PydanticValidationError as exc:
+        raise ValidationError(_describe(Path(name), exc)) from exc
+
+
 def load_yaml[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     """Read a YAML file and validate it against a model.
 
@@ -42,22 +70,21 @@ def load_yaml[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     is not valid YAML or breaks a rule (ERR-1). The message names the file and the field.
     """
     path = Path(path)
-    if not path.is_file():
-        raise FileMissingError(f"required file not found: {path}")
+    return validate_data(parse_yaml(read_text(path), path.name), model, path.name)
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write text through a temporary file, then replace the target. The text is written as
+    given: no newline translation, so a CRLF file stays CRLF."""
+    path = Path(path)
+    temp = path.with_name(path.name + ".tmp")
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ValidationError(f"{path.name}: cannot read as UTF-8 text: {exc}") from exc
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ValidationError(f"{path.name}: invalid YAML: {exc}") from exc
-    if data is None:
-        data = {}
-    try:
-        return model.model_validate(data)
-    except PydanticValidationError as exc:
-        raise ValidationError(_describe(path, exc)) from exc
+        with open(temp, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def save_yaml_atomic(path: Path, data: BaseModel) -> None:

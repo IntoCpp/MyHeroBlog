@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from microblogger.blogger.accounts import single_publisher_accounts
 from microblogger.blogger.ledger import LedgerFile
-from microblogger.blogger.runner import EXIT_FAILED, EXIT_OK, run_dry, run_publish
+from microblogger.blogger.runner import EXIT_FAILED, EXIT_OK, run_dry, run_publish, run_shift
 from microblogger.common.files import load_yaml, resolve_project_paths
 from microblogger.common.project import load_project
 from microblogger.common.logging_setup import LOGGER_NAME
@@ -73,25 +73,91 @@ def test_publishes_in_order_and_saves_after_each_entry(project_dir, make_publish
     assert len(publisher.published) == 3
 
 
-def test_a_late_first_entry_does_not_make_the_next_one_due_in_the_same_run(
-    project_dir, make_publisher, make_clock
-):
-    """Checks the no-burst rule (BL-30): a late first post does not release the second post.
+def test_a_late_entry_does_not_move_the_schedule(project_dir, make_publisher, make_clock):
+    """Checks BL-30 (revision 5): a publish 5 minutes late (not missed) leaves the time
+    adjustment at 0s, so the next entry stays due at its own time.
 
-    Setup: the clock is 13h after the origin, so entry 1 (due at 0s) is 13h late; entry 2 is due
-    at 12h, which the time adjustment shifts to 25h.
-    Expected: only one post in this run, and time_adjustment is 13h.
-    If it fails: run_publish() does not re-check due time after adding the lateness.
+    Expected: e-0001 posted at 08:05; time_adjustment 0s; e-0002 posted by a run at exactly
+    20:00 (origin + 12h).
+    If it fails: run_publish() still adds lateness to the time adjustment (the drift the operator
+    asked to remove).
     """
     publisher = make_publisher()
-    sleeps = []
-
-    code = _run(project_dir, publisher, make_clock(ORIGIN + timedelta(hours=13)), sleeps)
-
-    assert code == EXIT_OK
-    assert len(publisher.published) == 1
+    assert _run(project_dir, publisher, make_clock(ORIGIN + timedelta(minutes=5)), []) == EXIT_OK
     _, ledger = _load(project_dir)
-    assert ledger.time_adjustment == timedelta(hours=13)
+    assert ledger.time_adjustment == timedelta(0)
+    assert _run(project_dir, publisher, make_clock(ORIGIN + timedelta(hours=12)), []) == EXIT_OK
+    assert len(publisher.published) == 2
+
+
+def test_missed_entries_are_caught_up_one_per_spacing(project_dir, make_publisher, make_clock):
+    """Checks BL-32: entries due longer ago than catch_up_after (30m) are published in order, one
+    per catch_up_spacing (10m) counted from the last publish, one per run.
+
+    Setup: the first run is 25h after the origin, so the three entries (0h, 12h, 24h) are missed.
+    Expected: run 1 posts e-0001 (no earlier publish); a run 5 minutes later posts nothing and
+    logs "catching up"; runs at +10m and +20m post e-0002 and e-0003. time_adjustment stays 0s.
+    If it fails: run_publish() publishes a burst after a pause, or waits too long between
+    missed entries.
+    """
+    publisher = make_publisher()
+    start = ORIGIN + timedelta(hours=25)
+    assert _run(project_dir, publisher, make_clock(start), []) == EXIT_OK
+    assert len(publisher.published) == 1
+    assert _run(project_dir, publisher, make_clock(start + timedelta(minutes=5)), []) == EXIT_OK
+    assert len(publisher.published) == 1
+    for minutes in (10, 20):
+        _run(project_dir, publisher, make_clock(start + timedelta(minutes=minutes)), [])
+    assert len(publisher.published) == 3
+    _, ledger = _load(project_dir)
+    assert ledger.time_adjustment == timedelta(0)
+
+
+def test_a_run_stops_after_a_missed_entry(project_dir, make_publisher, make_clock, caplog):
+    """Checks BL-32 (operator, 2026-12-22): after a run publishes a missed entry it stops, even
+    when the next entry is due; the next run publishes that entry without waiting for the
+    spacing, because it is not missed.
+
+    Setup: clock at 12h05m: e-0001 (0h) is missed, e-0002 (12h) is due 5 minutes ago.
+    Expected: run 1 posts e-0001 only and logs the catch-up; a run 1 minute later posts e-0002.
+    If it fails: run_publish() goes on after a missed entry, or spaces entries that are not
+    missed.
+    """
+    publisher = make_publisher()
+    start = ORIGIN + timedelta(hours=12, minutes=5)
+    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+        assert _run(project_dir, publisher, make_clock(start), []) == EXIT_OK
+    assert len(publisher.published) == 1
+    assert "catching up: e-0001 was missed" in caplog.text
+    _run(project_dir, publisher, make_clock(start + timedelta(minutes=1)), [])
+    assert len(publisher.published) == 2
+
+
+def test_shift_missed_moves_the_rest_of_the_story_once(project_dir, make_publisher, make_clock):
+    """Checks BL-33: --shift-missed adds the lateness of the first missed entry to the time
+    adjustment and publishes nothing; the next run posts that entry, and the later ones keep
+    their spacing. With no missed entry, nothing changes.
+
+    Setup: 25h after the origin, every entry is missed.
+    Expected: time_adjustment 25h; a run at the same time posts e-0001 only; e-0002 is due 12h
+    later. A second --shift-missed changes nothing.
+    If it fails: run_shift() shifts by the wrong amount, or publishes.
+    """
+    publisher = make_publisher()
+    now = make_clock(ORIGIN + timedelta(hours=25))
+    chronicle, ledger = _load(project_dir)
+    config = load_project(resolve_project_paths(project_dir))
+    assert run_shift(chronicle, ledger, ORIGIN, config, now=now) == EXIT_OK
+    _, ledger = _load(project_dir)
+    assert ledger.time_adjustment == timedelta(hours=25)
+    assert publisher.published == []
+
+    _run(project_dir, publisher, now, [])
+    _run(project_dir, publisher, make_clock(ORIGIN + timedelta(hours=36, minutes=59)), [])
+    assert len(publisher.published) == 1
+    chronicle, ledger = _load(project_dir)
+    assert run_shift(chronicle, ledger, ORIGIN, config, now=now) == EXIT_OK
+    assert ledger.time_adjustment == timedelta(hours=25)
 
 
 def test_published_entries_are_never_posted_again(project_dir, make_publisher, make_clock):
@@ -280,14 +346,20 @@ def test_a_permanent_failure_reset_to_unpublished_by_hand_is_retried(
     assert len(publisher.published) == 1
 
 
-def test_time_adjustment_is_logged_as_a_duration(project_dir, make_publisher, make_clock, caplog):
-    """Checks that the publish log line shows the time adjustment in project duration form.
+def test_existing_time_adjustment_is_kept_as_a_fixed_shift(project_dir, make_publisher, make_clock):
+    """Checks BL-30 (revision 5): a ledger that already has a time adjustment keeps it, and it
+    no longer grows.
 
-    Setup: the first post goes out 5 minutes late. Expected: the log says "time adjustment is
-    now 5m", not a timedelta form such as "0:05:00".
-    If it fails: runner.py logs ledger.time_adjustment without format_duration().
+    Setup: time_adjustment 3h in the ledger; the run is at 08:00 + 3h + 5m.
+    Expected: e-0001 is posted; time_adjustment is still 3h.
+    If it fails: the shift of an existing ledger (such as a long-running story) is lost or grows.
     """
-    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
-        _run(project_dir, make_publisher(), make_clock(ORIGIN + timedelta(minutes=5)), [])
+    _, ledger = _load(project_dir)
+    ledger.add_time_adjustment(timedelta(hours=3))
+    ledger.save()
+    publisher = make_publisher()
+    _run(project_dir, publisher, make_clock(ORIGIN + timedelta(hours=3, minutes=5)), [])
+    _, ledger = _load(project_dir)
+    assert len(publisher.published) == 1
+    assert ledger.time_adjustment == timedelta(hours=3)
 
-    assert "time adjustment is now 5m" in caplog.text
